@@ -36,6 +36,8 @@ public class AccessController {
     record UserUpdate(String role, String designation, Boolean active) {}
     record ApproveRequest(Long propertyId, String relation) {}
     record RejectRequest(String note) {}
+    record CommitteeRequest(@NotBlank String fullName, @NotBlank String email, String phone, @NotBlank String title, @NotBlank String role) {}
+    record CommitteeUpdate(String title, String role, Integer order) {}
 
     static final String MANAGE = "hasAnyRole('SUPER_ADMIN','ADMIN')";
     static final String APPROVE = "hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY')";
@@ -61,7 +63,7 @@ public class AccessController {
                          where m.society_id = su.society_id and m.user_id = u.id) as units
                 from society_users su join users u on u.id = su.user_id
                 where su.society_id = :sid
-                order by array_position(array['SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER','ACCOUNTANT','AUDITOR','MEMBER'], su.role), u.full_name
+                order by array_position(array['SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER','ACCOUNTANT','AUDITOR','COMMITTEE','MEMBER'], su.role), u.full_name
                 """).param("sid", TenantContext.require()).query().listOfRows();
     }
 
@@ -114,6 +116,76 @@ public class AccessController {
         }
         audit.log("USER_ACCESS_CHANGED", "user", id, Map.of("role", newRole, "active", newActive));
         return Map.of("status", "ok");
+    }
+
+    // ---------------------------------------------------------------- management committee
+    @GetMapping("/committee")
+    public List<Map<String, Object>> committee() {
+        return jdbc.sql("""
+                select u.id, u.full_name, u.email, u.phone, su.role, su.designation as title, su.is_active, su.committee_order, su.created_at, u.last_login_at,
+                       (select string_agg(coalesce(p.wing || '-', '') || p.unit_no, ', ') from members m
+                          join property_members pm on pm.society_id = m.society_id and pm.member_id = m.id and pm.to_date is null
+                          join properties p on p.society_id = pm.society_id and p.id = pm.property_id
+                         where m.society_id = su.society_id and (m.user_id = u.id or lower(m.email) = lower(u.email))) as units
+                from society_users su join users u on u.id = su.user_id
+                where su.society_id = :sid and su.is_committee
+                order by su.committee_order, array_position(array['Chairman','Vice Chairman','Secretary','Joint Secretary','Treasurer'], su.designation) nulls last, u.full_name
+                """).param("sid", TenantContext.require()).query().listOfRows();
+    }
+
+    @PostMapping("/committee")
+    @PreAuthorize(MANAGE)
+    @Transactional
+    public Map<String, Object> addCommittee(@Valid @RequestBody CommitteeRequest r) {
+        long sid = TenantContext.require();
+        String role = checkRole(r.role());
+        if ("MEMBER".equals(role)) throw Rows.bad("Choose an access role for the committee member");
+        if ("SUPER_ADMIN".equals(role)) requireSuperAdmin();
+        String email = Accounts.email(r.email());
+        String phone = r.phone() == null || r.phone().isBlank() ? null : Accounts.mobile(r.phone());
+        Accounts.UserRef u = accounts.ensureUser(r.fullName(), email, phone, null);
+        String current = jdbc.sql("select role from society_users where society_id = :sid and user_id = :u").param("sid", sid).param("u", u.id())
+                .query(String.class).optional().orElse(null);
+        if ("SUPER_ADMIN".equals(current) && !"SUPER_ADMIN".equals(role)) requireSuperAdmin();
+        jdbc.sql("""
+                insert into society_users (society_id, user_id, role, designation, is_committee) values (:sid, :u, :role, :t, true)
+                on conflict (society_id, user_id) do update set role = excluded.role, designation = excluded.designation, is_committee = true, is_active = true
+                """).param("sid", sid).param("u", u.id()).param("role", role).param("t", r.title().trim()).update();
+        // Link the login to their member record (if they own a unit) so they also see their own bills.
+        jdbc.sql("update members set user_id = :u where society_id = :sid and user_id is null and lower(email) = lower(:e)")
+            .param("u", u.id()).param("sid", sid).param("e", email).update();
+        audit.log("COMMITTEE_MEMBER_ADDED", "user", u.id(), Map.of("title", r.title(), "role", role));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("userId", u.id());
+        out.put("temporaryPassword", u.temporaryPassword());
+        return out;
+    }
+
+    @PutMapping("/committee/{id}")
+    @PreAuthorize(MANAGE)
+    @Transactional
+    public Map<String, Object> updateCommittee(@PathVariable long id, @RequestBody CommitteeUpdate r) {
+        if (r.role() != null) updateUser(id, new UserUpdate(r.role(), r.title(), null));
+        else if (r.title() != null) jdbc.sql("update society_users set designation = :t where society_id = :sid and user_id = :u")
+                .param("t", r.title().trim()).param("sid", TenantContext.require()).param("u", id).update();
+        if (r.order() != null) jdbc.sql("update society_users set committee_order = :o where society_id = :sid and user_id = :u")
+                .param("o", r.order()).param("sid", TenantContext.require()).param("u", id).update();
+        return Map.of("status", "ok");
+    }
+
+    /** Removes from the committee: the login keeps member access if they own a unit, otherwise it is disabled. */
+    @DeleteMapping("/committee/{id}")
+    @PreAuthorize(MANAGE)
+    @Transactional
+    public Map<String, Object> removeCommittee(@PathVariable long id) {
+        long sid = TenantContext.require();
+        boolean hasUnit = jdbc.sql("""
+                select count(*) from members m join property_members pm on pm.society_id = m.society_id and pm.member_id = m.id and pm.to_date is null
+                where m.society_id = :sid and m.user_id = :u""").param("sid", sid).param("u", id).query(Long.class).single() > 0;
+        updateUser(id, new UserUpdate("MEMBER", "", hasUnit));
+        jdbc.sql("update society_users set is_committee = false where society_id = :sid and user_id = :u").param("sid", sid).param("u", id).update();
+        audit.log("COMMITTEE_MEMBER_REMOVED", "user", id, Map.of());
+        return Map.of("status", "removed", "keptMemberAccess", hasUnit);
     }
 
     // ---------------------------------------------------------------- approvals

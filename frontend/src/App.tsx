@@ -8,10 +8,10 @@ import Dashboard from './pages/admin/Dashboard';
 import Properties from './pages/admin/Properties';
 import PropertyDetail from './pages/admin/PropertyDetail';
 import Members from './pages/admin/Members';
-import Billing from './pages/admin/Billing';
-import Bills from './pages/admin/Bills';
+import BillingHub from './pages/admin/billing/BillingHub';
+import Accounting from './pages/admin/Accounting';
+import Committee from './pages/admin/Committee';
 import BillView from './pages/admin/BillView';
-import Payments from './pages/admin/Payments';
 import Expenses from './pages/admin/Expenses';
 import Reports from './pages/admin/Reports';
 import Settings from './pages/admin/Settings';
@@ -52,10 +52,14 @@ export default function App() {
         <Route path="properties" element={<Properties />} />
         <Route path="properties/:id" element={<PropertyDetail />} />
         <Route path="members" element={<Members />} />
-        <Route path="billing" element={<Billing />} />
-        <Route path="bills" element={<Bills />} />
+        <Route path="billing" element={<BillingHub />} />
+        <Route path="billing/:section" element={<BillingHub />} />
+        <Route path="bills" element={<Navigate to="/admin/billing/register" replace />} />
+        <Route path="committee" element={<Committee />} />
+        <Route path="accounting" element={<Accounting />} />
+        <Route path="accounting/:section" element={<Accounting />} />
         <Route path="bills/:id" element={<BillView />} />
-        <Route path="payments" element={<Payments />} />
+        <Route path="payments" element={<Navigate to="/admin/billing/receipts" replace />} />
         <Route path="expenses" element={<Expenses />} />
         <Route path="reports" element={<Reports />} />
         <Route path="settings" element={<Settings />} />

@@ -179,7 +179,7 @@ function Branding() {
   const configured = !!notices.data?.emailConfigured;
   return (
     <>
-      <Section title="Society logo" subtitle="Shown in the sidebar, on the login screens and on printed bills. Without one, the GrihaSetu logo is used. PNG / JPG / WEBP / SVG, up to 500 KB.">
+      <Section title="Society logo" subtitle="Shown in the header, on the login screens and on printed bills. Without one, the GrihaSetu logo is used. PNG / JPG / WEBP / SVG, up to 500 KB.">
         <Stack direction="row" spacing={2} alignItems="center">
           <SocietyLogo societyId={data.society.id} version={data.society.logo_version} size={72} name={data.society.name} />
           {canEdit && (

@@ -56,7 +56,11 @@ public class MemberPortalController {
                        (select name from unit_types ut where ut.society_id = p.society_id and ut.code = p.property_type) as unit_type_name,
                        coalesce(b.balance, 0) as balance,
                        (select count(*) from bills bl where bl.society_id = p.society_id and bl.property_id = p.id and bl.status in ('OPEN','PARTIAL')) as open_bills,
-                       (select min(bl.due_date) from bills bl where bl.society_id = p.society_id and bl.property_id = p.id and bl.status in ('OPEN','PARTIAL')) as next_due
+                       (select min(bl.due_date) from bills bl where bl.society_id = p.society_id and bl.property_id = p.id and bl.status in ('OPEN','PARTIAL')) as next_due,
+                       (select r.message from payment_reminders r where r.society_id = p.society_id and r.property_id = p.id
+                          and r.sent_at > now() - interval '45 days' order by r.sent_at desc limit 1) as reminder,
+                       (select max(r.sent_at) from payment_reminders r where r.society_id = p.society_id and r.property_id = p.id
+                          and r.sent_at > now() - interval '45 days') as reminder_at
                 from properties p
                 left join v_property_balance b on b.society_id = p.society_id and b.property_id = p.id
                 where p.society_id = :sid and p.id in (:ids) order by p.unit_no

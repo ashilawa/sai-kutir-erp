@@ -20,7 +20,7 @@
 - **Access roles** — the first login created when a society is onboarded is its **Super admin**. Roles:
   Super admin (everything, incl. granting / removing Super admin; a society always keeps at least one),
   Admin (everything except Super admin), Chairman / Secretary (run the society, approve residents),
-  Treasurer (finance and settings), Accountant (bills, receipts, expenses), Auditor (read-only) and Member
+  Treasurer (finance and settings), Accountant (bills, receipts, expenses), Auditor (read-only), Committee member (read-only admin view) and Member
   (own units only). A free-text designation (Chairman, Joint Secretary…) is shown next to the role.
 - **Owner self-registration** — owners and co-owners sign up at `/register` with mobile and email (both required);
   the committee approves them under **Approvals**. People sign in with email *or* mobile.
@@ -29,8 +29,39 @@
 - **Change of ownership** — **Units → unit → Change ownership** moves out the old owners on the sale date (their
   logins lose access), adds the new owners, and keeps old bills in the previous owner's name. **Move out** ends a
   single person's link. Units whose owner is not a member (e.g. unsold flats) can be billed to a builder / other name.
-- **Branding** — upload a society logo (Settings → Notices & branding, or from the platform console); without one the
-  GrihaSetu logo is used. The logo appears in the sidebar and on printed bills.
+- **Billing hub** (`/admin/billing`) — every billing task in one place, grouped as
+  *Setup* (billing schemes, charge heads & rates, sinking & repair fund, billing notes with invoice logo & bank details, invoice numbering, bill preview),
+  *Generate* (bill scheduler, generate bills, proforma bills, post bills, ad hoc bills for one or many units),
+  *Collect* (receipts entry, import receipts from CSV, send bill emails, payment reminders, bill adjustments, approve vouchers),
+  *Review* (bill register, current outstanding with ageing, already paid, cancelled bills, deferment list, parking data) and
+  *Non-members* (items and billing for outsiders — hall hire, tower rent, hoardings).
+- **Billing schemes** — separate setups per group of unit types (e.g. Residential = flats, Commercial = shops/offices),
+  each with its own charge heads, frequency, cycles and bill notes. Heads without a scheme bill every unit.
+- **Sinking / repair fund on construction cost** — calc type "% p.a. of construction cost" with a legal minimum
+  (0.25% sinking fund, 0.75% repairs & maintenance under the model bye-laws). Cost = area × construction cost per sq ft
+  (society default, per unit type, or a unit's own cost); billed pro-rata per cycle. Metered heads bill readings × rate.
+- **Scheduler & proforma** — plan a year of cycles and let them generate on their bill date (daily 06:15), as final or
+  proforma bills; proforma drafts are reviewed and then posted. Cancelling a bill reverses its journal and re-applies receipts.
+- **Resident onboarding** — Members/ownership → *Onboard residents (CSV)* reads the `Resident_Data_Upload.csv` format
+  (block, flat, BHK, area, owners joined with "&", parking, mobile, email, SELF / LETOUT / VACANT, tenant) with a preview step.
+- **Managing committee** — list of office bearers with title and app role, editable per row; add or remove members.
+  The *Committee member (view)* role gives read-only access to the admin portal.
+- **Branding** — the sidebar always shows the GrihaSetu app logo; the society's logo and name sit in the top bar and on
+  printed bills. Upload or change it under Billing → Billing notes (or Settings → Notices & branding). Each section shows a
+  faint watermark icon matching the menu.
+- **GST treatment per charge head** — *Non-taxable* (electricity, water, property tax), *Taxable above the monthly limit*
+  (the heads in this group are added up per month; above ₹7,500 GST applies to their whole amount) or *Always taxable*
+  (non-occupancy, legal). Invoices show Taxable / Non-taxable value columns and "CGST @ 9% on Sr. No. …" lines, plus the
+  default bank account's details for online payment.
+- **Charge-head templates** — save the current heads (with rates, GST treatment, schemes and vehicle rates) as a named
+  template, then re-apply or delete it alongside the built-in templates.
+- **Invoice numbering** — set the bill / receipt prefix and the starting number for the year (e.g. continue from the last
+  manual invoice); it can only move past numbers already used.
+- **Sample runs** — generate a cycle's bills for selected units only (e.g. committee members' flats); the rest of the cycle stays open.
+- **Accounting** (`/admin/accounting`) — journal, payment, receipt and contra vouchers with multi-line debit / credit across any
+  account head, reference and party, and reversal for corrections; cash book and bank books with running balance;
+  account heads (add ledgers under asset, liability, income, expense, capital); and members' **opening balances**
+  (arrears become an OB/… bill, advances a credit, offset to 3900 Opening Balance Adjustment).
 
 | Part | Tech |
 |---|---|

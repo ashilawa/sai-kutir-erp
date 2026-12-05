@@ -59,7 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-export const ADMIN_ROLES = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'SECRETARY', 'TREASURER', 'ACCOUNTANT', 'AUDITOR'];
+export const ADMIN_ROLES = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'SECRETARY', 'TREASURER', 'ACCOUNTANT', 'AUDITOR', 'COMMITTEE'];
 export const WRITE_ROLES = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'SECRETARY', 'TREASURER', 'ACCOUNTANT'];
 /** Run the society: settings, ownership changes, notices. */
 export const COMMITTEE_ROLES = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'SECRETARY', 'TREASURER'];
@@ -69,7 +69,7 @@ export const APPROVER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'SECRETARY'];
 export const MANAGER_ROLES = ['SUPER_ADMIN', 'ADMIN'];
 export const ROLE_LABEL: Record<string, string> = {
   SUPER_ADMIN: 'Super admin', ADMIN: 'Admin', CHAIRMAN: 'Chairman', SECRETARY: 'Secretary', TREASURER: 'Treasurer',
-  ACCOUNTANT: 'Accountant', AUDITOR: 'Auditor', MEMBER: 'Member',
+  ACCOUNTANT: 'Accountant', AUDITOR: 'Auditor', COMMITTEE: 'Committee member (view)', MEMBER: 'Member',
 };
 export const ROLE_HELP: Record<string, string> = {
   SUPER_ADMIN: 'Everything, including granting or removing Super admin',
@@ -79,8 +79,11 @@ export const ROLE_HELP: Record<string, string> = {
   TREASURER: 'Finance and settings; cannot approve residents or change roles',
   ACCOUNTANT: 'Bills, receipts and expenses only',
   AUDITOR: 'Read-only view of accounts',
+  COMMITTEE: 'Managing committee member: read-only view of the society, members and accounts',
   MEMBER: 'Resident: own bills, ledger, profile, vehicles and family',
 };
+/** Can see committee pages read-only. */
+export const VIEW_ROLES = [...COMMITTEE_ROLES, 'COMMITTEE'];
 export const hasRole = (s: Session | null | undefined, roles: string[]) => !!s?.role && roles.includes(s.role);
 export const homeFor = (s: Session) =>
   s.role ? (s.role === 'MEMBER' ? '/member' : '/admin') : s.user.platformAdmin ? '/platform' : '/select-society';

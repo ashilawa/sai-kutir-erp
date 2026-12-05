@@ -6,7 +6,7 @@ import { MANAGER_ROLES, ROLE_HELP, ROLE_LABEL, hasRole, useAuth } from '../../au
 import { FormDialog, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
 
-const COMMITTEE = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'SECRETARY', 'TREASURER', 'ACCOUNTANT', 'AUDITOR'];
+const COMMITTEE = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'SECRETARY', 'TREASURER', 'COMMITTEE', 'ACCOUNTANT', 'AUDITOR'];
 const DESIGNATIONS = ['Chairman', 'Vice Chairman', 'Secretary', 'Joint Secretary', 'Treasurer', 'Committee Member', 'Manager', 'Accountant', 'Auditor'];
 
 /** Committee logins and access roles. Only Super admin / Admin can change roles; only Super admin can touch Super admin. */

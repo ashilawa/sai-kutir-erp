@@ -41,7 +41,7 @@ public class PropertyController {
     @GetMapping
     public List<Map<String, Object>> list() {
         return jdbc.sql("""
-                select p.id, p.unit_no, p.wing, p.floor, p.property_type, ut.name as unit_type_name, ut.category, p.bill_to_name,
+                select p.id, p.unit_no, p.wing, p.floor, p.property_type, ut.name as unit_type_name, ut.category, p.bill_to_name, p.bhk,
                        p.area_sqft, p.occupancy, p.status, coalesce(b.balance, 0) as balance,
                        (select count(*) from vehicles v where v.society_id = p.society_id and v.property_id = p.id and v.is_active) as vehicles,
                        (select string_agg(m.full_name, ', ' order by m.full_name)

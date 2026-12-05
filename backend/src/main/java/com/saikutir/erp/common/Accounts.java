@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 @Service
 public class Accounts {
 
-    public static final List<String> ROLES = List.of("SUPER_ADMIN", "ADMIN", "CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR", "MEMBER");
+    public static final List<String> ROLES = List.of("SUPER_ADMIN", "ADMIN", "CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR", "COMMITTEE", "MEMBER");
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final String CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
 

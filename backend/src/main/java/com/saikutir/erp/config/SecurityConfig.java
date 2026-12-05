@@ -25,7 +25,7 @@ import java.util.List;
 public class SecurityConfig {
 
     /** Roles that may read finance data. */
-    static final String[] READ_ROLES = {"SUPER_ADMIN", "ADMIN", "CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR"};
+    static final String[] READ_ROLES = {"SUPER_ADMIN", "ADMIN", "CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR", "COMMITTEE"};
     /** Roles that may change finance data. The Auditor is deliberately read-only. */
     static final String[] WRITE_ROLES = {"SUPER_ADMIN", "ADMIN", "CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT"};
 

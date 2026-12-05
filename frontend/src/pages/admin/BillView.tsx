@@ -46,6 +46,21 @@ export function BillDocument({ bill }: { bill: Row }) {
   const notes = String(bill.bill_notes ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
   const period = bill.period_start ? `${dateStr(bill.period_start)} to ${dateStr(bill.period_end)}` : bill.cycle_name;
   const receipt = bill.last_receipt as Row | null;
+  const bank = bill.bank as Row | null;
+  // Taxable / non-taxable split (shown when the society is GST-registered or GST was charged).
+  const split = !!bill.gst_registered || hasGst;
+  const isTaxable = (it: Row) => (it.taxable == null ? Number(it.cgst) + Number(it.sgst) > 0 : !!it.taxable);
+  const taxableTotal = items.filter(isTaxable).reduce((a, it) => a + Number(it.amount), 0);
+  const nonTaxableTotal = items.filter((it) => !isTaxable(it)).reduce((a, it) => a + Number(it.amount), 0);
+  // One CGST and one SGST line per rate, naming the Sr. Nos. they apply to (e.g. "CGST @ 9% on Sr. No. 10, 11").
+  const gstRows = Object.entries(items.reduce((acc, it, i) => {
+    if (Number(it.cgst) + Number(it.sgst) <= 0) return acc;
+    const k = String(Number(it.gst_rate) / 2);
+    (acc[k] ??= { srs: [], cgst: 0, sgst: 0 });
+    acc[k].srs.push(i + 1); acc[k].cgst += Number(it.cgst); acc[k].sgst += Number(it.sgst);
+    return acc;
+  }, {} as Record<string, { srs: number[]; cgst: number; sgst: number }>));
+  const mentions = (re: RegExp) => notes.some((n) => re.test(n));
 
   const cell = { px: 1.25, py: 0.9, borderBottom: '1px solid #e6e8ef', fontSize: 13, verticalAlign: 'top' } as const;
   const head = { ...cell, fontWeight: 700, fontSize: 11.5, textTransform: 'uppercase' as const, letterSpacing: 0.4, color: '#5b6275', bgcolor: '#f5f6fa' };
@@ -110,8 +125,9 @@ export function BillDocument({ bill }: { bill: Row }) {
             <tr>
               <Box component="th" sx={{ ...head, width: 36, textAlign: 'left' }}>#</Box>
               <Box component="th" sx={{ ...head, textAlign: 'left' }}>Particulars</Box>
-              <Box component="th" sx={{ ...head, textAlign: 'right' }}>Amount (₹)</Box>
-              {hasGst && <Box component="th" sx={{ ...head, textAlign: 'right' }}>GST</Box>}
+              {split && <Box component="th" sx={{ ...head, textAlign: 'right', width: 120 }}>Taxable value</Box>}
+              {split && <Box component="th" sx={{ ...head, textAlign: 'right', width: 120 }}>Non-taxable value</Box>}
+              <Box component="th" sx={{ ...head, textAlign: 'right', width: 120 }}>Amount (₹)</Box>
             </tr>
           </thead>
           <tbody>
@@ -122,14 +138,29 @@ export function BillDocument({ bill }: { bill: Row }) {
                   <Box sx={{ fontWeight: 600 }}>{it.description}{qtyText(it)}</Box>
                   {it.basis && <Box sx={{ fontSize: 11.5, color: '#6b7280' }}>{it.basis}</Box>}
                 </Box>
-                <Box component="td" sx={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{inr(it.amount)}</Box>
-                {hasGst && (
-                  <Box component="td" sx={{ ...cell, textAlign: 'right', fontSize: 12, color: Number(it.gst_rate) > 0 ? '#1f2433' : '#9aa0ad' }}>
-                    {Number(it.gst_rate) > 0 ? <>{inr(Number(it.cgst) + Number(it.sgst))}<Box sx={{ fontSize: 11, color: '#6b7280' }}>@ {Number(it.gst_rate)}%</Box></> : '—'}
-                  </Box>
-                )}
+                {split && <Box component="td" sx={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: isTaxable(it) ? 'inherit' : '#c0c4ce' }}>{isTaxable(it) ? inr(it.amount) : '—'}</Box>}
+                {split && <Box component="td" sx={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: !isTaxable(it) ? 'inherit' : '#c0c4ce' }}>{!isTaxable(it) ? inr(it.amount) : '—'}</Box>}
+                <Box component="td" sx={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{inr(it.amount)}</Box>
               </tr>
             ))}
+            {split && (
+              <tr>
+                <Box component="td" sx={{ ...cell, bgcolor: '#fafbfd' }} />
+                <Box component="td" sx={{ ...cell, fontWeight: 700, bgcolor: '#fafbfd' }}>Sub-total</Box>
+                <Box component="td" sx={{ ...cell, textAlign: 'right', fontWeight: 700, bgcolor: '#fafbfd' }}>{inr(taxableTotal)}</Box>
+                <Box component="td" sx={{ ...cell, textAlign: 'right', fontWeight: 700, bgcolor: '#fafbfd' }}>{inr(nonTaxableTotal)}</Box>
+                <Box component="td" sx={{ ...cell, textAlign: 'right', fontWeight: 700, bgcolor: '#fafbfd' }}>{inr(bill.subtotal)}</Box>
+              </tr>
+            )}
+            {gstRows.flatMap(([half, g]) => [['CGST', g.cgst], ['SGST', g.sgst]].map(([name, amt]) => (
+              <tr key={`${name}-${half}`}>
+                <Box component="td" sx={cell} />
+                <Box component="td" sx={{ ...cell, color: '#444b5c' }}>{name} @ {half}% on Sr. No. {g.srs.join(', ')}</Box>
+                {split && <Box component="td" sx={cell} />}
+                {split && <Box component="td" sx={cell} />}
+                <Box component="td" sx={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{inr(amt)}</Box>
+              </tr>
+            )))}
           </tbody>
         </Box>
 
@@ -172,27 +203,34 @@ export function BillDocument({ bill }: { bill: Row }) {
           <Box sx={{ fontSize: 12.5 }}>
             <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.6, mb: 0.5 }}>Notes</Typography>
             <Box component="ol" sx={{ m: 0, pl: 2.25, color: '#444b5c', '& li': { mb: 0.4 } }}>
-              {Number(bill.interest_rate_pct) > 0 && <li>Interest @ {Number(bill.interest_rate_pct)}% p.a. is charged on dues not paid by the due date.</li>}
-              {hasGst && <li>GST is levied as per law on applicable charges.</li>}
+              {Number(bill.interest_rate_pct) > 0 && !mentions(/interest/i) && <li>Interest @ {Number(bill.interest_rate_pct)}% p.a. is charged on dues not paid by the due date.</li>}
+              {hasGst && !mentions(/GST/i) && <li>GST is levied as per law on applicable charges.</li>}
               {notes.map((n, i) => <li key={i}>{n.replace(/^\d+[.)]\s*/, '')}</li>)}
               <li>Please quote unit <b>{bill.unit}</b> and bill no. <b>{bill.bill_no}</b> with every payment.</li>
             </Box>
           </Box>
           <Box sx={{ fontSize: 12.5 }}>
-            {bill.upi_vpa && (
-              <Box sx={{ p: 1.5, borderRadius: 2, border: `1px dashed ${brand}`, mb: 2 }}>
-                <b>Pay by UPI:</b> {bill.upi_vpa}
+            {bank && (
+              <Box sx={{ p: 1.5, borderRadius: 2, border: `1px solid ${brand}40`, bgcolor: `${brand}0a`, mb: 1.5, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+                <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: brand, textTransform: 'uppercase', letterSpacing: 0.6, mb: 0.5 }}>For online payment</Typography>
+                {kv('Bank', bank.bank_name || bank.display_name)}
+                {bank.account_number && kv('A/c No.', bank.account_number)}
+                {bank.ifsc && kv('IFSC', bank.ifsc)}
+                {bank.branch && kv('Branch', bank.branch)}
+              </Box>
+            )}
+            {(bill.upi_vpa || bank?.upi_vpa) && (
+              <Box sx={{ p: 1.5, borderRadius: 2, border: `1px dashed ${brand}`, mb: 1.5 }}>
+                <b>Pay by UPI:</b> {bank?.upi_vpa || bill.upi_vpa}
                 <Box sx={{ color: '#6b7280' }}>Or pay online from the resident app.</Box>
               </Box>
             )}
-            <Stack direction="row" justifyContent="space-between" sx={{ mt: 5, textAlign: 'center', color: '#444b5c' }}>
-              {['Chairman', 'Secretary', 'Treasurer'].map((r) => (
-                <Box key={r} sx={{ borderTop: '1px solid #c5c9d4', pt: 0.5, width: '30%' }}>{r}</Box>
-              ))}
-            </Stack>
+            <Box sx={{ mt: 3, textAlign: 'right', color: '#444b5c' }}>
+              <Box sx={{ fontWeight: 700 }}>For {bill.society_name}</Box>
+            </Box>
           </Box>
         </Box>
-        <Typography sx={{ mt: 3, fontSize: 11, color: '#9aa0ad', textAlign: 'center' }}>This is a computer-generated bill and does not require a signature.</Typography>
+        <Typography sx={{ mt: 3, fontSize: 11, color: '#9aa0ad', textAlign: 'center' }}>This is a computer generated invoice, hence signature is not required.</Typography>
         <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="center" sx={{ mt: 1, opacity: 0.75 }}>
           <GrihaSetuMark size={14} />
           <Typography sx={{ fontSize: 10.5, color: '#9aa0ad' }}>Generated with GrihaSetu</Typography>

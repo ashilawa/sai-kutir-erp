@@ -2,6 +2,10 @@ import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip, Divider, FormControlLabel, IconButton, MenuItem, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import AddCircleRoundedIcon from '@mui/icons-material/AddCircleRounded';
+import BookmarkAddRoundedIcon from '@mui/icons-material/BookmarkAddRounded';
+import PlaylistAddCheckRoundedIcon from '@mui/icons-material/PlaylistAddCheckRounded';
+import { alpha, ListSubheader, Paper } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, dateStr, errMsg, money, Row, today } from '../../api';
@@ -12,16 +16,24 @@ import DataTable from '../../components/DataTable';
 export const CALC_TYPES: { value: string; label: string; help: string }[] = [
   { value: 'FIXED', label: 'Fixed amount', help: 'Same amount for every unit (or per unit type / unit via rates).' },
   { value: 'PER_SQFT', label: 'Rate × area (sq ft)', help: 'Rate is multiplied by the unit\'s area.' },
+  { value: 'PCT_OF_COST', label: '% p.a. of construction cost', help: 'Sinking fund (min 0.25% p.a.) and repair fund (min 0.75% p.a.) under the bye-laws. Cost = area × construction cost per sq ft (set under Fund rules), or a unit\'s own cost. Billed pro-rata for the cycle.' },
+  { value: 'METERED', label: 'Metered (reading × rate)', help: 'Units consumed in the cycle (from Meter reading) × rate, e.g. water per kL.' },
   { value: 'PERCENT_OF_HEAD', label: '% of another charge', help: 'E.g. Non-occupancy = 10% of Maintenance. The rate is the percentage.' },
   { value: 'PARKING', label: 'Parking (per vehicle)', help: 'Billed from each unit\'s registered vehicles, with separate rates for the 1st, 2nd and 3rd vehicle.' },
   { value: 'INTEREST', label: 'Interest on arrears', help: 'Uses the society\'s interest rate on the unpaid previous balance.' },
   { value: 'MANUAL', label: 'Manual / one-off', help: 'Never auto-billed; used in ad-hoc bills only.' },
 ];
+export const GST_TREATMENTS = [
+  { value: 'NONE', label: 'Non-taxable', color: '#607d8b', help: 'Never charged GST (e.g. electricity, water, property tax recovered at actuals).' },
+  { value: 'THRESHOLD', label: 'Taxable above the monthly limit', color: '#ef6c00', help: 'Added up per month with the other heads in this group. If the total is more than the limit (₹7,500 / month), GST is charged on the whole amount of these heads; otherwise none.' },
+  { value: 'ALWAYS', label: 'Always taxable', color: '#c62828', help: 'GST always charged, whatever the amount (e.g. non-occupancy, legal charges).' },
+];
+export const gstTreatment = (x: Row) => (!x.gst_applicable ? 'NONE' : x.gst_always ? 'ALWAYS' : 'THRESHOLD');
 const calcLabel = (v: string) => CALC_TYPES.find((c) => c.value === v)?.label ?? v;
 const VEHICLE_LABEL: Record<string, string> = { CAR: 'Car / 4-wheeler', TWO_WHEELER: 'Two-wheeler', OTHER: 'Other' };
 const ordinal = (n: number) => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
 
-export default function Billing() {
+export default function BillingLegacy() {
   const [tab, setTab] = useState(0);
   return (
     <>
@@ -38,7 +50,7 @@ export default function Billing() {
 
 const emptyHead = {
   id: 0, code: '', name: '', calcType: 'FIXED', incomeAccountId: '', gstApplicable: false, gstRate: '18', hsnSac: '999599',
-  rateBasis: 'PER_MONTH', baseHeadId: '', occupancy: '', gstAlways: false, description: '', sortOrder: '100', active: true, initialRate: '',
+  rateBasis: 'PER_MONTH', baseHeadId: '', occupancy: '', gstAlways: false, description: '', sortOrder: '100', active: true, initialRate: '', schemeId: '', minRate: '', meterUnit: '',
 };
 
 const parseJson = (v: unknown): Row[] => { try { return v ? JSON.parse(String(v)) : []; } catch { return []; } };
@@ -56,8 +68,9 @@ export function currentRateText(x: Row): string {
     return Object.entries(by).map(([t, r]) => `${VEH_SHORT[t] ?? t} ${r.join(' / ')}`).join(' · ');
   }
   const rates = parseJson(x.current_rates);
-  if (!rates.length) return 'Not set';
-  const fmt = (r: Row) => (x.calc_type === 'PERCENT_OF_HEAD' ? `${Number(r.rate)}%` : x.calc_type === 'PER_SQFT' ? `${inr(r.rate)}/sq ft` : inr(r.rate));
+  if (!rates.length) return x.calc_type === 'PCT_OF_COST' && x.min_rate != null ? `${Number(x.min_rate)}% p.a. of cost (minimum)` : 'Not set';
+  const fmt = (r: Row) => (x.calc_type === 'PERCENT_OF_HEAD' ? `${Number(r.rate)}%` : x.calc_type === 'PCT_OF_COST' ? `${Number(r.rate)}% p.a. of cost`
+    : x.calc_type === 'METERED' ? `${inr(r.rate)}/${x.meter_unit ?? 'unit'}` : x.calc_type === 'PER_SQFT' ? `${inr(r.rate)}/sq ft` : inr(r.rate));
   const def = rates.find((r) => r.scope === 0);
   const types = rates.filter((r) => r.scope === 1);
   const units = rates.filter((r) => r.scope === 2).length;
@@ -66,7 +79,7 @@ export function currentRateText(x: Row): string {
   return parts.filter(Boolean).join(' · ');
 }
 
-function Heads() {
+export function Heads() {
   const qc = useQueryClient();
   const toast = useToast();
   const { session } = useAuth();
@@ -78,7 +91,12 @@ function Heads() {
 
   const heads = useQuery({ queryKey: ['charge-heads'], queryFn: () => api.get<Row[]>('/admin/billing/charge-heads').then((x) => x.data) });
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: () => api.get<Row[]>('/admin/accounts').then((x) => x.data), enabled: !!edit });
+  const schemes = useQuery({ queryKey: ['billing-schemes'], queryFn: () => api.get<Row[]>('/admin/billing/schemes').then((x) => x.data) });
   const templates = useQuery({ queryKey: ['billing-templates'], queryFn: () => api.get<Row[]>('/admin/billing/templates').then((x) => x.data) });
+  const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get<Row>('/admin/settings').then((x) => x.data) });
+  const limit = Number(settings.data?.settings?.gst_monthly_threshold ?? 7500);
+  const gstOn = settings.data?.settings?.gst_registered !== false;
+  const [saveTpl, setSaveTpl] = useState<{ name: string; description: string } | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ['charge-heads'] });
 
   const save = useMutation({
@@ -90,6 +108,8 @@ function Heads() {
         rateBasis: f.rateBasis, baseHeadId: f.calcType === 'PERCENT_OF_HEAD' && f.baseHeadId ? Number(f.baseHeadId) : null,
         occupancy: f.occupancy || null, gstAlways: f.gstApplicable && f.gstAlways, description: f.description,
         sortOrder: Number(f.sortOrder || 100), active: f.active, recurring: f.calcType !== 'MANUAL',
+        schemeId: f.schemeId ? Number(f.schemeId) : null, minRate: f.calcType === 'PCT_OF_COST' && f.minRate !== '' ? Number(f.minRate) : null,
+        meterUnit: f.calcType === 'METERED' ? f.meterUnit || null : null,
       };
       if (f.id) return api.put(`/admin/billing/charge-heads/${f.id}`, body).then(() => null);
       return api.post<Row>('/admin/billing/charge-heads', body).then(async (res) => {
@@ -111,11 +131,27 @@ function Heads() {
     onSuccess: () => { toast.ok('Template applied'); refresh(); },
     onError: (e) => toast.fail(errMsg(e)),
   });
+  const storeTpl = useMutation({
+    mutationFn: () => api.post('/admin/billing/templates/save', saveTpl),
+    onSuccess: () => { toast.ok('Saved as a template — apply it any time from the template list'); setSaveTpl(null); qc.invalidateQueries({ queryKey: ['billing-templates'] }); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  const dropTpl = useMutation({
+    mutationFn: (id: number) => api.delete(`/admin/billing/templates/${id}`),
+    onSuccess: () => { toast.ok('Template deleted'); setTpl('MH_CHS'); qc.invalidateQueries({ queryKey: ['billing-templates'] }); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  const builtIn = (templates.data ?? []).filter((t) => t.builtIn);
+  const saved = (templates.data ?? []).filter((t) => !t.builtIn);
+  const selected = (templates.data ?? []).find((t) => t.code === tpl);
+  const counts = { NONE: 0, THRESHOLD: 0, ALWAYS: 0 } as Record<string, number>;
+  (heads.data ?? []).filter((h) => h.is_active).forEach((h) => { counts[gstTreatment(h)] += 1; });
 
   const open = (x?: Row) => setEdit(x ? {
     id: x.id, code: x.code, name: x.name, calcType: x.calc_type, incomeAccountId: String(x.income_account_id), gstApplicable: x.gst_applicable,
     gstRate: String(Number(x.gst_rate ?? 18)), hsnSac: x.hsn_sac ?? '999599', rateBasis: x.rate_basis ?? 'PER_MONTH', baseHeadId: x.base_head_id ? String(x.base_head_id) : '',
     occupancy: x.occupancy ?? '', gstAlways: !!x.gst_always, description: x.description ?? '', sortOrder: String(x.sort_order ?? 100), active: x.is_active, initialRate: '',
+    schemeId: x.scheme_id ? String(x.scheme_id) : '', minRate: x.min_rate == null ? '' : String(Number(x.min_rate)), meterUnit: x.meter_unit ?? '',
   } : { ...emptyHead });
 
   const rateText = (x: Row) => (x.calc_type === 'PARKING'
@@ -126,18 +162,50 @@ function Heads() {
 
   return (
     <>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ mb: 2 }} alignItems={{ md: 'center' }}>
-        {canWrite && <Button variant="contained" onClick={() => open()}>Add charge head</Button>}
+      <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 3, display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
+        {canWrite && (
+          <Button variant="contained" size="large" startIcon={<AddCircleRoundedIcon />} onClick={() => open()}
+            sx={{ borderRadius: 99, px: 2.5, fontWeight: 700, boxShadow: 'none', background: 'linear-gradient(135deg, #3949ab 0%, #00897b 100%)' }}>
+            New charge head
+          </Button>
+        )}
+        {canWrite && (
+          <Button variant="outlined" startIcon={<BookmarkAddRoundedIcon />} sx={{ borderRadius: 99 }}
+            onClick={() => setSaveTpl({ name: '', description: '' })} disabled={!(heads.data ?? []).length}>
+            Save as template
+          </Button>
+        )}
         <Box sx={{ flex: 1 }} />
         {canWrite && (
-          <>
-            <TextField select size="small" value={tpl} onChange={(e) => setTpl(e.target.value)} sx={{ minWidth: 280 }} label="Template">
-              {(templates.data ?? []).map((t) => <MenuItem key={t.code} value={t.code}>{t.description}</MenuItem>)}
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ width: { xs: '100%', md: 'auto' } }}>
+            <TextField select size="small" value={tpl} onChange={(e) => setTpl(e.target.value)} sx={{ minWidth: 320, maxWidth: 440 }} label="Start from a template">
+              <ListSubheader>Built-in</ListSubheader>
+              {builtIn.map((t) => <MenuItem key={t.code} value={t.code}>{t.description}</MenuItem>)}
+              {saved.length > 0 && <ListSubheader>Saved by your society</ListSubheader>}
+              {saved.map((t) => <MenuItem key={t.code} value={t.code}>{t.name} · {t.head_count} heads</MenuItem>)}
             </TextField>
-            <Button variant="outlined" onClick={() => { if (window.confirm('Apply this template? Heads with the same code and their default rates are overwritten. Past bills are not changed.')) apply.mutate(); }}>Apply template</Button>
-          </>
+            <Button variant="outlined" startIcon={<PlaylistAddCheckRoundedIcon />} sx={{ borderRadius: 99 }}
+              onClick={() => { if (window.confirm('Apply this template? Heads with the same code and their default rates are overwritten. Past bills are not changed.')) apply.mutate(); }}>Apply</Button>
+            {selected && !selected.builtIn && (
+              <IconButton color="error" title="Delete this saved template" onClick={() => { if (window.confirm(`Delete the saved template “${selected.name}”?`)) dropTpl.mutate(selected.id); }}>
+                <DeleteOutlineRoundedIcon />
+              </IconButton>
+            )}
+          </Stack>
         )}
-      </Stack>
+      </Paper>
+      <Box sx={{ display: 'grid', gap: 1.5, mb: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' } }}>
+        {GST_TREATMENTS.map((g) => (
+          <Paper key={g.value} variant="outlined" sx={{ p: 1.75, borderRadius: 3, borderColor: alpha(g.color, 0.3), bgcolor: alpha(g.color, 0.04) }}>
+            <Stack direction="row" justifyContent="space-between" alignItems="center">
+              <Typography fontWeight={750} sx={{ color: g.color }}>{g.value === 'THRESHOLD' ? `Taxable above ₹${limit.toLocaleString('en-IN')}/month` : g.label}</Typography>
+              <Chip size="small" label={`${counts[g.value]} head${counts[g.value] === 1 ? '' : 's'}`} sx={{ bgcolor: alpha(g.color, 0.12), color: g.color, fontWeight: 700 }} />
+            </Stack>
+            <Typography variant="caption" color="text.secondary">{g.value === 'THRESHOLD' ? g.help.replace('₹7,500', `₹${limit.toLocaleString('en-IN')}`) : g.help}</Typography>
+          </Paper>
+        ))}
+      </Box>
+      {!gstOn && <Alert severity="warning" sx={{ mb: 2 }}>GST is switched off for the society (Settings → Billing &amp; GST), so no GST is charged on any head.</Alert>}
       <Alert severity="info" sx={{ mb: 2 }}>
         “Per month” rates are multiplied by the months in the cycle (3 for quarterly). “Per bill” rates are charged once per bill.
         A unit's own rate wins over its unit type's rate, which wins over the default. <b>To change an amount or percentage (e.g. NOC 10% → 12%)</b> use
@@ -148,18 +216,21 @@ function Heads() {
         onRowClick={canWrite ? (x) => open(x) : undefined}
         columns={[
           { key: 'name', label: 'Charge', render: (x) => <Box><Typography fontWeight={600} variant="body2">{x.name}</Typography><Typography variant="caption" color="text.secondary">{x.code}</Typography></Box> },
+          { key: 'scheme_name', label: 'Scheme', hide: 'md', render: (x) => (x.scheme_name ? <Chip size="small" color="secondary" variant="outlined" label={x.scheme_name} /> : <Typography variant="caption" color="text.secondary">All units</Typography>) },
           { key: 'calc_type', label: 'Calculated as', render: (x) => <>{calcLabel(x.calc_type)}{x.base_head_name ? <Typography variant="caption" color="text.secondary" display="block">of {x.base_head_name}</Typography> : null}</> },
           { key: 'current', label: 'Current rate', render: (x) => <Typography variant="body2" fontWeight={600} color={currentRateText(x) === 'Not set' ? 'warning.main' : 'text.primary'}>{currentRateText(x)}</Typography> },
-          { key: 'rate_basis', label: 'Rate is', render: (x) => (['INTEREST', 'MANUAL', 'PERCENT_OF_HEAD'].includes(x.calc_type) ? '—' : x.rate_basis === 'PER_BILL' ? 'Per bill' : 'Per month') },
-          { key: 'occupancy', label: 'Who pays', render: (x) => (x.occupancy ? `${x.occupancy === 'TENANTED' ? 'Tenanted' : x.occupancy === 'VACANT' ? 'Vacant' : 'Owner-occupied'} only` : 'All units') },
-          { key: 'gst', label: 'GST', render: (x) => (x.gst_applicable ? `${Number(x.gst_rate)}%${x.gst_always ? ' always' : ''}` : '—') },
-          { key: 'income_account_name', label: 'Posts to' },
+          { key: 'rate_basis', label: 'Rate is', hide: 'md', render: (x) => (['INTEREST', 'MANUAL', 'PERCENT_OF_HEAD', 'METERED'].includes(x.calc_type) ? '—' : x.calc_type === 'PCT_OF_COST' ? 'Per year, pro-rata' : x.rate_basis === 'PER_BILL' ? 'Per bill' : 'Per month') },
+          { key: 'occupancy', label: 'Who pays', hide: 'md', render: (x) => (x.occupancy ? `${x.occupancy === 'TENANTED' ? 'Tenanted' : x.occupancy === 'VACANT' ? 'Vacant' : 'Owner-occupied'} only` : 'All units') },
+          { key: 'gst', label: 'GST', hide: 'md', render: (x) => { const g = GST_TREATMENTS.find((t) => t.value === gstTreatment(x))!; return (
+            <Chip size="small" label={g.value === 'NONE' ? 'Non-taxable' : `${Number(x.gst_rate)}% ${g.value === 'ALWAYS' ? 'always' : `> ₹${limit.toLocaleString('en-IN')}/mo`}`}
+              sx={{ bgcolor: alpha(g.color, 0.1), color: g.color, fontWeight: 700 }} />); } },
+          { key: 'income_account_name', label: 'Posts to', hide: 'md' },
           { key: 'is_active', label: '', render: (x) => <Chip size="small" label={x.is_active ? 'Active' : 'Inactive'} color={x.is_active ? 'success' : 'default'} variant="outlined" /> },
           { key: 'act', label: '', align: 'right', render: (x) => (
             x.calc_type === 'PARKING'
               ? <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); setSlabFor(x); }}>Set vehicle rates · {rateText(x)}</Button>
               : ['INTEREST', 'MANUAL'].includes(x.calc_type) ? null
-                : <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); setRateFor(x); }}>{x.calc_type === 'PERCENT_OF_HEAD' ? 'Change %' : 'Change rate'} · {rateText(x)}</Button>) },
+                : <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); setRateFor(x); }}>{['PERCENT_OF_HEAD', 'PCT_OF_COST'].includes(x.calc_type) ? 'Change %' : 'Change rate'} · {rateText(x)}</Button>) },
         ]} />
 
       {f && (
@@ -169,27 +240,39 @@ function Heads() {
             <TextField label="Code" value={f.code} onChange={(e) => set({ code: e.target.value.toUpperCase().replace(/\s+/g, '_') })} required disabled={!!f.id} />
           </Box>
           <TextField select label="How is it calculated?" value={f.calcType} onChange={(e) => set({ calcType: e.target.value })} helperText={CALC_TYPES.find((c) => c.value === f.calcType)?.help}>
-            {CALC_TYPES.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+            {CALC_TYPES.filter((c) => c.value !== 'METERED' || f.calcType === 'METERED').map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
           </TextField>
           {f.calcType === 'PERCENT_OF_HEAD' && (
             <TextField select label="Percentage of which charge?" value={f.baseHeadId} onChange={(e) => set({ baseHeadId: e.target.value })} required>
               {(heads.data ?? []).filter((h) => h.id !== f.id && !['PERCENT_OF_HEAD', 'INTEREST'].includes(h.calc_type)).map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
             </TextField>
           )}
+          <TextField select label="Billing scheme" value={f.schemeId} onChange={(e) => set({ schemeId: e.target.value })} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}
+            helperText="Pick a scheme to bill this charge only to its unit types (e.g. Commercial). Leave as “All units” for common charges.">
+            <MenuItem value="">All units (every scheme)</MenuItem>
+            {(schemes.data ?? []).map((s) => <MenuItem key={s.id} value={String(s.id)}>{s.name}{s.unit_type_names ? ` — ${s.unit_type_names}` : ''}</MenuItem>)}
+          </TextField>
+          {f.calcType === 'PCT_OF_COST' && (
+            <TextField label="Legal minimum (% p.a.)" type="number" value={f.minRate} onChange={(e) => set({ minRate: e.target.value })}
+              helperText="Sinking fund 0.25 · Repair & maintenance fund 0.75 (model bye-laws). A lower rate is raised to this minimum; blank = no minimum." />
+          )}
+          {f.calcType === 'METERED' && (
+            <TextField label="Meter unit (kL, kWh, units …)" value={f.meterUnit} onChange={(e) => set({ meterUnit: e.target.value })} />
+          )}
           {!f.id && !['PARKING', 'INTEREST', 'MANUAL'].includes(f.calcType) && (
-            <TextField label={f.calcType === 'PERCENT_OF_HEAD' ? 'Percentage (%)' : f.calcType === 'PER_SQFT' ? 'Rate (₹ per sq ft)' : 'Amount (₹)'} type="number"
+            <TextField label={f.calcType === 'PCT_OF_COST' ? 'Rate (% p.a. of construction cost)' : f.calcType === 'METERED' ? 'Rate (₹ per meter unit)' : f.calcType === 'PERCENT_OF_HEAD' ? 'Percentage (%)' : f.calcType === 'PER_SQFT' ? 'Rate (₹ per sq ft)' : 'Amount (₹)'} type="number"
               value={f.initialRate} onChange={(e) => set({ initialRate: e.target.value })}
               helperText="Default rate for all units from today. Unit-type or unit-wise rates can be added later with “Change rate”." />
           )}
           {!f.id && f.calcType === 'PARKING' && <Alert severity="info">After saving, you will set the per-vehicle rates (1st, 2nd, 3rd car / two-wheeler).</Alert>}
           <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
-            {!['INTEREST', 'MANUAL', 'PERCENT_OF_HEAD'].includes(f.calcType) && (
+            {!['INTEREST', 'MANUAL', 'PERCENT_OF_HEAD', 'PCT_OF_COST', 'METERED'].includes(f.calcType) && (
               <TextField select label="Rate is" value={f.rateBasis} onChange={(e) => set({ rateBasis: e.target.value })}>
                 <MenuItem value="PER_MONTH">Per month (× months in cycle)</MenuItem>
                 <MenuItem value="PER_BILL">Per bill (fixed per quarter / month)</MenuItem>
               </TextField>
             )}
-            <TextField select label="Who pays" value={f.occupancy} onChange={(e) => set({ occupancy: e.target.value })}>
+            <TextField select label="Who pays" value={f.occupancy} onChange={(e) => set({ occupancy: e.target.value })} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
               <MenuItem value="">All units</MenuItem>
               <MenuItem value="TENANTED">Only tenanted / let-out units</MenuItem>
               <MenuItem value="OWNER_OCCUPIED">Only owner-occupied units</MenuItem>
@@ -201,13 +284,15 @@ function Heads() {
               <MenuItem key={a.id} value={String(a.id)}>{a.code} — {a.name}</MenuItem>))}
           </TextField>
           <Divider />
-          <FormControlLabel control={<Checkbox checked={f.gstApplicable} onChange={(e) => set({ gstApplicable: e.target.checked })} />} label="GST applicable" />
+          <TextField select label="GST treatment" value={!f.gstApplicable ? 'NONE' : f.gstAlways ? 'ALWAYS' : 'THRESHOLD'}
+            onChange={(e) => set({ gstApplicable: e.target.value !== 'NONE', gstAlways: e.target.value === 'ALWAYS' })}
+            helperText={GST_TREATMENTS.find((g) => g.value === (!f.gstApplicable ? 'NONE' : f.gstAlways ? 'ALWAYS' : 'THRESHOLD'))?.help.replace('₹7,500', `₹${limit.toLocaleString('en-IN')}`)}>
+            {GST_TREATMENTS.map((g) => <MenuItem key={g.value} value={g.value}>{g.value === 'THRESHOLD' ? `Taxable when the monthly total of these heads is above ₹${limit.toLocaleString('en-IN')}` : g.label}</MenuItem>)}
+          </TextField>
           {f.gstApplicable && (
-            <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 2fr' }, alignItems: 'center' }}>
-              <TextField label="GST rate %" type="number" value={f.gstRate} onChange={(e) => set({ gstRate: e.target.value })} />
+            <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+              <TextField label="GST rate % (CGST + SGST)" type="number" value={f.gstRate} onChange={(e) => set({ gstRate: e.target.value })} />
               <TextField label="SAC" value={f.hsnSac} onChange={(e) => set({ hsnSac: e.target.value })} />
-              <FormControlLabel control={<Checkbox checked={f.gstAlways} onChange={(e) => set({ gstAlways: e.target.checked })} />}
-                label={<Typography variant="body2">Always charge GST, ignoring the ₹7,500/month exemption (e.g. parking, non-occupancy)</Typography>} />
             </Box>
           )}
           <Divider />
@@ -219,6 +304,13 @@ function Heads() {
         </FormDialog>
       )}
 
+      {saveTpl && (
+        <FormDialog open title="Save charge heads as a template" onClose={() => setSaveTpl(null)} onSubmit={() => storeTpl.mutate()} busy={storeTpl.isPending} submitLabel="Save template">
+          <Alert severity="info">Saves all active heads — calculation, GST treatment, scheme, today's default and unit-type rates, and vehicle rates. Saving again with the same name replaces it.</Alert>
+          <TextField label="Template name" value={saveTpl.name} onChange={(e) => setSaveTpl({ ...saveTpl, name: e.target.value })} required autoFocus placeholder="e.g. Sai Kutir 2026-27" />
+          <TextField label="Description (optional)" value={saveTpl.description} onChange={(e) => setSaveTpl({ ...saveTpl, description: e.target.value })} />
+        </FormDialog>
+      )}
       {rateFor && <RatesDialog head={rateFor} canWrite={canWrite} onClose={() => { setRateFor(null); refresh(); }} />}
       {slabFor && <SlabsDialog head={slabFor} canWrite={canWrite} onClose={() => { setSlabFor(null); refresh(); }} />}
     </>
@@ -233,9 +325,9 @@ function RatesDialog({ head, canWrite, onClose }: { head: Row; canWrite: boolean
   const types = useQuery({ queryKey: ['unit-types', '/admin'], queryFn: () => api.get<Row[]>('/admin/unit-types').then((x) => x.data) });
   const rates = useQuery({ queryKey: ['rates', head.id], queryFn: () => api.get<Row[]>(`/admin/billing/charge-heads/${head.id}/rates`).then((x) => x.data) });
   const typeName = (code: string) => types.data?.find((t) => t.code === code)?.name ?? code;
-  const pct = head.calc_type === 'PERCENT_OF_HEAD';
-  const unitLabel = pct ? '%' : head.calc_type === 'PER_SQFT' ? '₹ per sq ft' : '₹';
-  const per = pct ? '' : head.rate_basis === 'PER_BILL' ? ' per bill' : ' per month';
+  const pct = head.calc_type === 'PERCENT_OF_HEAD' || head.calc_type === 'PCT_OF_COST';
+  const unitLabel = head.calc_type === 'PCT_OF_COST' ? '% p.a. of construction cost' : pct ? '%' : head.calc_type === 'PER_SQFT' ? '₹ per sq ft' : head.calc_type === 'METERED' ? `₹ per ${head.meter_unit ?? 'unit'}` : '₹';
+  const per = pct || head.calc_type === 'METERED' ? '' : head.rate_basis === 'PER_BILL' ? ' per bill' : ' per month';
 
   const add = useMutation({
     mutationFn: () => api.post(`/admin/billing/charge-heads/${head.id}/rates`, {
@@ -342,7 +434,7 @@ function SlabsDialog({ head, canWrite, onClose }: { head: Row; canWrite: boolean
   );
 }
 
-function Preview() {
+export function Preview() {
   const toast = useToast();
   const props = useQuery({ queryKey: ['properties'], queryFn: () => api.get<Row[]>('/admin/properties').then((x) => x.data) });
   const [pid, setPid] = useState('');
@@ -394,7 +486,7 @@ function Preview() {
   );
 }
 
-function Cycles() {
+export function Cycles() {
   const qc = useQueryClient();
   const toast = useToast();
   const { session } = useAuth();

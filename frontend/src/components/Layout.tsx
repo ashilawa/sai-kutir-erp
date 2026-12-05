@@ -23,8 +23,11 @@ import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import AdminPanelSettingsRoundedIcon from '@mui/icons-material/AdminPanelSettingsRounded';
 import { ReactNode, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { APPROVER_ROLES, COMMITTEE_ROLES, ROLE_LABEL, hasRole, useAuth } from '../auth';
-import { GrihaSetuMark, SocietyLogo } from './Brand';
+import { APPROVER_ROLES, COMMITTEE_ROLES, ROLE_LABEL, VIEW_ROLES, hasRole, useAuth } from '../auth';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
+import { GrihaSetuLogo, SocietyLogo } from './Brand';
+import AccountBalanceRoundedIcon from '@mui/icons-material/AccountBalanceRounded';
+import Watermark from './Watermark';
 import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import HowToRegRoundedIcon from '@mui/icons-material/HowToRegRounded';
 import { useQuery } from '@tanstack/react-query';
@@ -39,22 +42,24 @@ const ADMIN_NAV: NavGroup[] = [
   { items: [{ label: 'Dashboard', to: '/admin', icon: <SpaceDashboardRoundedIcon /> }] },
   { title: 'Community', items: [
     { label: 'Units', to: '/admin/properties', icon: <ApartmentRoundedIcon /> },
-    { label: 'Members', to: '/admin/members', icon: <PeopleAltRoundedIcon />, roles: [...COMMITTEE_ROLES, 'ACCOUNTANT'] },
+    { label: 'Members/ownership', to: '/admin/members', icon: <PeopleAltRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT'] },
+    { label: 'Managing committee', to: '/admin/committee', icon: <GroupsRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT', 'AUDITOR'] },
     { label: 'Approvals', to: '/admin/approvals', icon: <HowToRegRoundedIcon />, roles: APPROVER_ROLES },
-    { label: 'Vehicles', to: '/admin/vehicles', icon: <DirectionsCarRoundedIcon />, roles: [...COMMITTEE_ROLES, 'ACCOUNTANT'] },
-    { label: 'Notices', to: '/admin/notices', icon: <CampaignRoundedIcon />, roles: COMMITTEE_ROLES },
-    { label: 'Help desk', to: '/admin/tickets', icon: <SupportAgentRoundedIcon />, roles: COMMITTEE_ROLES },
+    { label: 'Vehicles', to: '/admin/vehicles', icon: <DirectionsCarRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT'] },
+    { label: 'Notices', to: '/admin/notices', icon: <CampaignRoundedIcon />, roles: VIEW_ROLES },
+    { label: 'Help desk', to: '/admin/tickets', icon: <SupportAgentRoundedIcon />, roles: VIEW_ROLES },
   ] },
   { title: 'Finance', items: [
-    { label: 'Billing setup', to: '/admin/billing', icon: <TuneRoundedIcon />, roles: [...COMMITTEE_ROLES, 'ACCOUNTANT', 'AUDITOR'] },
-    { label: 'Bills', to: '/admin/bills', icon: <ReceiptLongRoundedIcon /> },
-    { label: 'Receipts', to: '/admin/payments', icon: <PaymentsRoundedIcon /> },
+    { label: 'Billing', to: '/admin/billing', icon: <TuneRoundedIcon /> },
+    { label: 'Bill register', to: '/admin/billing/register', icon: <ReceiptLongRoundedIcon /> },
+    { label: 'Receipts', to: '/admin/billing/receipts', icon: <PaymentsRoundedIcon /> },
+    { label: 'Accounting', to: '/admin/accounting', icon: <AccountBalanceRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT', 'AUDITOR'] },
     { label: 'Expenses', to: '/admin/expenses', icon: <ShoppingCartRoundedIcon /> },
     { label: 'Reports', to: '/admin/reports', icon: <InsightsRoundedIcon /> },
   ] },
   { title: 'Administration', items: [
     { label: 'Settings', to: '/admin/settings', icon: <SettingsRoundedIcon />, roles: COMMITTEE_ROLES },
-    { label: 'Audit log', to: '/admin/audit', icon: <HistoryRoundedIcon />, roles: [...COMMITTEE_ROLES, 'AUDITOR'] },
+    { label: 'Audit log', to: '/admin/audit', icon: <HistoryRoundedIcon />, roles: [...VIEW_ROLES, 'AUDITOR'] },
   ] },
 ];
 const MEMBER_NAV: NavGroup[] = [{ items: [
@@ -93,7 +98,9 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
   if (portal === 'member' && session?.role && session.role !== 'MEMBER') groups = [...groups, { title: 'Committee', items: [{ label: 'Society admin', to: '/admin', icon: <SpaceDashboardRoundedIcon /> }] }];
   const title = portal === 'platform' ? 'Platform console' : session?.societyName ?? '';
   const subtitle = portal === 'platform' ? 'Platform' : session?.societyType ?? 'Society';
-  const isActive = (to: string) => (ROOTS.includes(to) ? loc.pathname === to : loc.pathname.startsWith(to));
+  const allTos = [...ADMIN_NAV, ...MEMBER_NAV, ...PLATFORM_NAV].flatMap((g) => g.items.map((i) => i.to));
+  const best = allTos.filter((t) => (ROOTS.includes(t) ? loc.pathname === t : loc.pathname === t || loc.pathname.startsWith(`${t}/`))).sort((a, b) => b.length - a.length)[0];
+  const isActive = (to: string) => to === best;
   const p = theme.palette.primary;
 
   const drawer = (
@@ -101,13 +108,7 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
       width: WIDTH, height: '100%', display: 'flex', flexDirection: 'column', color: '#e8eaf6',
       background: `linear-gradient(180deg, ${p.dark} 0%, #161b2e 100%)`,
     }}>
-      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: 2.5, py: 2.25 }}>
-        {portal === 'platform' ? <GrihaSetuMark size={38} /> : <SocietyLogo societyId={session?.societyId} version={session?.logoVersion} size={38} name={session?.societyName} />}
-        <Box sx={{ minWidth: 0 }}>
-          <Typography fontWeight={750} noWrap sx={{ color: '#fff', lineHeight: 1.2 }}>{portal === 'platform' ? 'GrihaSetu' : session?.societyName}</Typography>
-          <Typography variant="caption" noWrap sx={{ color: alpha('#fff', 0.6), display: 'block' }}>{subtitle}</Typography>
-        </Box>
-      </Stack>
+      <Box sx={{ px: 2.5, py: 2.25 }}><GrihaSetuLogo size={38} light tagline /></Box>
       <Divider sx={{ borderColor: alpha('#fff', 0.08) }} />
       <Box sx={{ flex: 1, overflowY: 'auto', py: 1 }}>
         {groups.map((g, gi) => (
@@ -133,10 +134,11 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
           </List>
         ))}
       </Box>
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ p: 2, color: alpha('#fff', 0.55), fontSize: 11 }}>
-        <GrihaSetuMark size={20} />
-        <span>Powered by <b style={{ color: '#fff' }}>GrihaSetu</b></span>
-      </Stack>
+      {portal !== 'platform' && (
+        <Box sx={{ p: 2, color: alpha('#fff', 0.5), fontSize: 11 }}>
+          Signed in to <b style={{ color: 'rgba(255,255,255,.85)' }}>{session?.societyName}</b>
+        </Box>
+      )}
     </Box>
   );
 
@@ -158,8 +160,19 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
           sx={{ bgcolor: alpha('#ffffff', 0.85), backdropFilter: 'blur(8px)', borderBottom: '1px solid', borderColor: 'divider' }}>
           <Toolbar sx={{ gap: 1 }}>
             {!desktop && <IconButton edge="start" onClick={() => setOpen(true)} aria-label="menu"><MenuIcon /></IconButton>}
-            <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-              <Typography fontWeight={700} noWrap>{title}</Typography>
+            <Box sx={{ flexGrow: 1, minWidth: 0, display: 'flex', alignItems: 'center' }}>
+              {portal === 'platform' ? <Typography fontWeight={700} noWrap>{title}</Typography> : (
+                <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0, pl: 0.5, pr: 2, py: 0.5, borderRadius: 99,
+                  bgcolor: alpha(p.main, 0.06), border: '1px solid', borderColor: alpha(p.main, 0.14) }}>
+                  <Box sx={{ borderRadius: '50%', bgcolor: '#fff', p: 0.25, display: 'flex', boxShadow: `0 1px 4px ${alpha(p.dark, 0.18)}` }}>
+                    <SocietyLogo societyId={session?.societyId} version={session?.logoVersion} size={46} name={session?.societyName} />
+                  </Box>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography fontWeight={800} noWrap sx={{ lineHeight: 1.15, color: p.dark }}>{title}</Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', lineHeight: 1.2 }}>{subtitle}</Typography>
+                  </Box>
+                </Stack>
+              )}
             </Box>
             <Box onClick={(e) => setAnchor(e.currentTarget)} sx={{ display: 'flex', alignItems: 'center', gap: 1, cursor: 'pointer', borderRadius: 3, px: 1, py: 0.5, '&:hover': { bgcolor: 'action.hover' } }}>
               <Box sx={{ textAlign: 'right', display: { xs: 'none', sm: 'block' } }}>
@@ -183,7 +196,8 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
           </Toolbar>
         </AppBar>
 
-        <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 3.5 }, maxWidth: 1440, width: '100%', mx: 'auto' }}>
+        <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 3 }, maxWidth: 1920, width: '100%', mx: 'auto', position: 'relative', isolation: 'isolate' }}>
+          <Watermark path={loc.pathname} />
           <Outlet />
         </Box>
       </Box>

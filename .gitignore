@@ -34,3 +34,6 @@ replay_pid*
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Local-only test logins (never commit)
+local-test-logins.md

@@ -16,6 +16,11 @@ export default function MemberHome() {
   return (
     <Box sx={{ maxWidth: 640, mx: 'auto' }}>
       <PageHeader title="My units" subtitle={data.societyName} />
+      {props.filter((p) => p.reminder && Number(p.balance) > 0).map((p) => (
+        <Alert key={`r${p.id}`} severity="warning" sx={{ mb: 2 }}>
+          <b>Payment reminder{p.reminder_at ? ` · ${dateStr(p.reminder_at)}` : ''}:</b> {p.reminder}
+        </Alert>
+      ))}
       {props.length === 0 && <Alert severity="info">No unit is linked to your account yet. Please ask the society office to link your unit.</Alert>}
       {props.map((p) => {
         const bal = Number(p.balance);

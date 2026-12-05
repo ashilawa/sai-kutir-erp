@@ -43,7 +43,20 @@ public class MemberController {
                        (m.phone is null or m.phone = '' or m.email is null or m.email = '') as missing_contact,
                        (select string_agg(coalesce(p.wing || '-', '') || p.unit_no || ' (' || pm.relation || ')', ', ')
                           from property_members pm join properties p on p.society_id = pm.society_id and p.id = pm.property_id
-                         where pm.society_id = m.society_id and pm.member_id = m.id and pm.to_date is null) as units
+                         where pm.society_id = m.society_id and pm.member_id = m.id and pm.to_date is null) as units,
+                       (select cast(json_agg(json_build_object('property_id', p.id, 'unit', coalesce(p.wing || '-', '') || p.unit_no, 'wing', p.wing,
+                                 'relation', pm.relation, 'primary', pm.is_primary, 'from', pm.from_date, 'link_id', pm.id,
+                                 'type', (select ut.name from unit_types ut where ut.society_id = p.society_id and ut.code = p.property_type),
+                                 'occupancy', p.occupancy) order by p.wing, p.unit_no) as text)
+                          from property_members pm join properties p on p.society_id = pm.society_id and p.id = pm.property_id
+                         where pm.society_id = m.society_id and pm.member_id = m.id and pm.to_date is null) as links_json,
+                       (select min(p.wing) from property_members pm join properties p on p.society_id = pm.society_id and p.id = pm.property_id
+                         where pm.society_id = m.society_id and pm.member_id = m.id and pm.to_date is null) as wing,
+                       (select min(case pm.relation when 'OWNER' then 1 when 'CO_OWNER' then 2 when 'FAMILY' then 3 else 4 end)
+                          from property_members pm where pm.society_id = m.society_id and pm.member_id = m.id and pm.to_date is null) as rel_rank,
+                       (select su.role from society_users su where su.society_id = m.society_id and su.user_id = m.user_id) as login_role,
+                       (select su.designation from society_users su where su.society_id = m.society_id and su.user_id = m.user_id and su.is_committee) as committee_title,
+                       (select u.last_login_at from users u where u.id = m.user_id) as last_login_at
                 from members m where m.society_id = :sid order by m.full_name
                 """).param("sid", TenantContext.require()).query().listOfRows();
     }

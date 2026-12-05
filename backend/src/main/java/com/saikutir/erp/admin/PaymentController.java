@@ -23,7 +23,7 @@ public class PaymentController {
     record PaymentRequest(@NotNull Long propertyId, @NotNull LocalDate paymentDate, @NotNull BigDecimal amount,
                           @NotBlank String mode, String referenceNo, Long bankAccountId, String remarks) {}
     record BankAccountRequest(@NotBlank String displayName, String bankName, String accountNumber, String ifsc,
-                              String upiVpa, Boolean isDefault) {}
+                              String upiVpa, Boolean isDefault, String branch) {}
     record ConfirmClaim(Long bankAccountId) {}
     record RejectClaim(String note) {}
 
@@ -79,7 +79,7 @@ public class PaymentController {
     @GetMapping("/bank-accounts")
     public List<Map<String, Object>> bankAccounts() {
         return jdbc.sql("""
-                select ba.id, ba.display_name, ba.bank_name, ba.account_number, ba.ifsc, ba.upi_vpa, ba.is_default, ba.is_active,
+                select ba.id, ba.display_name, ba.bank_name, ba.account_number, ba.ifsc, ba.branch, ba.upi_vpa, ba.is_default, ba.is_active,
                        coalesce((select sum(l.debit - l.credit) from journal_lines l
                                   where l.society_id = ba.society_id and l.account_id = ba.ledger_account_id), 0) as balance
                 from bank_accounts ba where ba.society_id = :sid order by ba.is_default desc, ba.display_name
@@ -103,15 +103,37 @@ public class PaymentController {
         boolean makeDefault = first || Boolean.TRUE.equals(r.isDefault());
         if (makeDefault) jdbc.sql("update bank_accounts set is_default = false where society_id = :sid").param("sid", sid).update();
         long id = jdbc.sql("""
-                insert into bank_accounts (society_id, display_name, bank_name, account_number, ifsc, upi_vpa, ledger_account_id, is_default)
-                values (:sid, :name, :bank, :acc, :ifsc, :upi, :ledger, :def) returning id
+                insert into bank_accounts (society_id, display_name, bank_name, account_number, ifsc, upi_vpa, ledger_account_id, is_default, branch)
+                values (:sid, :name, :bank, :acc, :ifsc, :upi, :ledger, :def, :branch) returning id
                 """)
             .param("sid", sid).param("name", r.displayName().trim()).param("bank", PropertyController.blankToNull(r.bankName()))
             .param("acc", PropertyController.blankToNull(r.accountNumber())).param("ifsc", PropertyController.blankToNull(r.ifsc()))
             .param("upi", PropertyController.blankToNull(r.upiVpa())).param("ledger", accountId).param("def", makeDefault)
+            .param("branch", PropertyController.blankToNull(r.branch()))
             .query(Long.class).single();
         audit.log("BANK_ACCOUNT_ADDED", "bank_account", id, Map.of("name", r.displayName()));
         return Map.of("id", id);
+    }
+
+    @PutMapping("/bank-accounts/{id}")
+    @Transactional
+    public Map<String, Object> updateBankAccount(@PathVariable long id, @Valid @RequestBody BankAccountRequest r) {
+        long sid = TenantContext.require();
+        if (Boolean.TRUE.equals(r.isDefault())) jdbc.sql("update bank_accounts set is_default = false where society_id = :sid and id <> :id")
+                .param("sid", sid).param("id", id).update();
+        int n = jdbc.sql("""
+                update bank_accounts set display_name = :name, bank_name = :bank, account_number = :acc, ifsc = :ifsc, upi_vpa = :upi,
+                       branch = :branch, is_default = coalesce(:def, is_default)
+                where society_id = :sid and id = :id""")
+            .param("sid", sid).param("id", id).param("name", r.displayName().trim()).param("bank", PropertyController.blankToNull(r.bankName()))
+            .param("acc", PropertyController.blankToNull(r.accountNumber())).param("ifsc", PropertyController.blankToNull(r.ifsc()))
+            .param("upi", PropertyController.blankToNull(r.upiVpa())).param("branch", PropertyController.blankToNull(r.branch()))
+            .param("def", r.isDefault()).update();
+        if (n == 0) throw Rows.bad("Bank account not found");
+        jdbc.sql("update accounts set name = :name where society_id = :sid and id = (select ledger_account_id from bank_accounts where society_id = :sid and id = :id)")
+            .param("sid", sid).param("id", id).param("name", r.displayName().trim()).update();
+        audit.log("BANK_ACCOUNT_UPDATED", "bank_account", id, Map.of());
+        return Map.of("status", "ok");
     }
 
     // ---------------------------------------------------- UPI payment claims (members)
