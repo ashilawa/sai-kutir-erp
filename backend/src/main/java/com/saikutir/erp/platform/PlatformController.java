@@ -74,6 +74,7 @@ public class PlatformController {
     public List<Map<String, Object>> societies() {
         return jdbc.sql("""
                 select s.id, s.name, s.city, s.society_type, s.brand_color, s.status, s.created_at, p.name as plan,
+                       case when s.logo_data is not null then extract(epoch from s.logo_updated_at)::bigint end as logo_version,
                        (select count(*) from society_users su where su.society_id = s.id and su.is_active) as users
                 from societies s
                 left join lateral (select pl.name from society_subscriptions ss join subscription_plans pl on pl.id = ss.plan_id
@@ -134,7 +135,7 @@ public class PlatformController {
                 .param("e", req.adminEmail().trim()).param("h", encoder.encode(tempPassword)).param("n", req.adminName())
                 .query(Long.class).single();
         }
-        jdbc.sql("insert into society_users (society_id, user_id, role) values (:s, :u, 'CHAIRMAN')")
+        jdbc.sql("insert into society_users (society_id, user_id, role, designation) values (:s, :u, 'SUPER_ADMIN', 'Chairman')")
                 .param("s", societyId).param("u", userId).update();
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -148,7 +149,10 @@ public class PlatformController {
     @GetMapping("/societies/{id}")
     @Transactional
     public Map<String, Object> society(@PathVariable long id) {
-        Map<String, Object> s = Rows.one(jdbc.sql("select * from societies where id = :id").param("id", id).query().listOfRows(), "Society");
+        Map<String, Object> s = Rows.one(jdbc.sql("""
+                select id, name, society_type, registration_no, address, city, state, pincode, email, phone, status, brand_color, created_at,
+                       case when logo_data is not null then extract(epoch from logo_updated_at)::bigint end as logo_version
+                from societies where id = :id""").param("id", id).query().listOfRows(), "Society");
         config.useSociety(id);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("society", s);
@@ -167,7 +171,7 @@ public class PlatformController {
                        (select count(*) from society_users where society_id = :id and is_active) as users
                 """).param("id", id).query().singleRow());
         out.put("admins", jdbc.sql("""
-                select u.full_name, u.email, su.role from society_users su join users u on u.id = su.user_id
+                select u.full_name, u.email, u.phone, su.role, su.designation from society_users su join users u on u.id = su.user_id
                 where su.society_id = :id and su.role <> 'MEMBER' order by su.role
                 """).param("id", id).query().listOfRows());
         return out;
@@ -245,6 +249,14 @@ public class PlatformController {
     public Map<String, Object> applyTemplate(@PathVariable long id, @Valid @RequestBody TemplateRequest r) {
         config.useSociety(id);
         return Map.of("heads", config.applyTemplate(id, r.template()));
+    }
+
+    record LogoRequest(String dataUrl) {}
+
+    @PutMapping("/societies/{id}/logo")
+    public Map<String, Object> logo(@PathVariable long id, @RequestBody LogoRequest r) {
+        config.setLogo(id, r.dataUrl());
+        return Map.of("status", "ok");
     }
 
     @PutMapping("/societies/{id}/status")

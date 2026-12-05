@@ -2,7 +2,9 @@ import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, MenuItem, Stack, 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, errMsg, money, Row } from '../../api';
-import { useAuth } from '../../auth';
+import { COMMITTEE_ROLES, WRITE_ROLES, hasRole, useAuth } from '../../auth';
+import UsersAccess from './UsersAccess';
+import { SocietyLogo, readImage } from '../../components/Brand';
 import { FormDialog, PageHeader, Section, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
 import { BrandPicker, UnitTypesEditor, WingsEditor } from '../../components/StructureEditors';
@@ -14,19 +16,19 @@ export default function Settings() {
     <>
       <PageHeader title="Settings" subtitle="Society profile, structure, billing rules, bank accounts and logins" />
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ mb: 3 }}>
-        <Tab label="Society profile" /><Tab label="Structure" /><Tab label="Billing & GST" /><Tab label="Notices & branding" /><Tab label="Bank accounts" /><Tab label="Users" />
+        <Tab label="Society profile" /><Tab label="Structure" /><Tab label="Billing & GST" /><Tab label="Notices & branding" /><Tab label="Bank accounts" /><Tab label="Users & access" />
       </Tabs>
       {tab === 0 && <Profile />}
       {tab === 1 && <Structure />}
       {tab === 2 && <BillingPrefs />}
       {tab === 3 && <Branding />}
       {tab === 4 && <Banks />}
-      {tab === 5 && <Users />}
+      {tab === 5 && <UsersAccess />}
     </>
   );
 }
 
-const useCanEdit = () => ['CHAIRMAN', 'SECRETARY', 'TREASURER'].includes(useAuth().session?.role ?? '');
+const useCanEdit = () => hasRole(useAuth().session, COMMITTEE_ROLES);
 const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: () => api.get<Row>('/admin/settings').then((r) => r.data) });
 
 function Profile() {
@@ -167,10 +169,30 @@ function Branding() {
     onSuccess: () => { toast.ok('Saved'); if (/^#[0-9a-fA-F]{6}$/.test(color)) patchSociety({ brandColor: color }); qc.invalidateQueries({ queryKey: ['settings'] }); qc.invalidateQueries({ queryKey: ['notices'] }); },
     onError: (e) => toast.fail(errMsg(e)),
   });
+  const logo = useMutation({
+    mutationFn: (dataUrl: string | null) => api.put<Row>('/admin/settings/logo', { dataUrl }).then((r) => r.data),
+    onSuccess: (d) => { toast.ok(d.logoVersion ? 'Logo updated' : 'Logo removed — GrihaSetu logo will be used'); patchSociety({ logoVersion: d.logoVersion ?? null }); qc.invalidateQueries({ queryKey: ['settings'] }); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  const pick = async (file?: File) => { if (!file) return; try { logo.mutate(await readImage(file, 500)); } catch (e) { toast.fail((e as Error).message); } };
   if (!data) return <Typography>Loading…</Typography>;
   const configured = !!notices.data?.emailConfigured;
   return (
     <>
+      <Section title="Society logo" subtitle="Shown in the sidebar, on the login screens and on printed bills. Without one, the GrihaSetu logo is used. PNG / JPG / WEBP / SVG, up to 500 KB.">
+        <Stack direction="row" spacing={2} alignItems="center">
+          <SocietyLogo societyId={data.society.id} version={data.society.logo_version} size={72} name={data.society.name} />
+          {canEdit && (
+            <>
+              <Button variant="outlined" component="label" disabled={logo.isPending}>
+                {data.society.logo_version ? 'Replace logo' : 'Upload logo'}
+                <input hidden type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+              </Button>
+              {data.society.logo_version && <Button color="error" onClick={() => logo.mutate(null)}>Remove</Button>}
+            </>
+          )}
+        </Stack>
+      </Section>
       <Section title="Brand colour" subtitle="Used for the sidebar, buttons and the header of printed bills.">
         <BrandPicker value={color} onChange={setColor} colors={BRAND_COLORS} />
         <Box sx={{ mt: 2, p: 2, borderRadius: 3, color: '#fff', maxWidth: 420, background: `linear-gradient(135deg, ${color}, #1a1f3a)` }}>
@@ -194,7 +216,7 @@ function Banks() {
   const qc = useQueryClient();
   const toast = useToast();
   const { session } = useAuth();
-  const canEdit = ['CHAIRMAN', 'SECRETARY', 'TREASURER', 'ACCOUNTANT'].includes(session?.role ?? '');
+  const canEdit = hasRole(session, WRITE_ROLES);
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ displayName: '', bankName: '', accountNumber: '', ifsc: '', upiVpa: '' });
   const banks = useQuery({ queryKey: ['bank-accounts'], queryFn: () => api.get<Row[]>('/admin/bank-accounts').then((r) => r.data) });
@@ -220,54 +242,6 @@ function Banks() {
         <TextField label="Account number" value={f.accountNumber} onChange={(e) => setF({ ...f, accountNumber: e.target.value })} />
         <TextField label="IFSC" value={f.ifsc} onChange={(e) => setF({ ...f, ifsc: e.target.value })} />
         <TextField label="UPI ID (VPA) members pay to" value={f.upiVpa} onChange={(e) => setF({ ...f, upiVpa: e.target.value })} />
-      </FormDialog>
-    </>
-  );
-}
-
-function Users() {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const { session } = useAuth();
-  const canEdit = ['CHAIRMAN', 'SECRETARY'].includes(session?.role ?? '');
-  const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ fullName: '', email: '', role: 'ACCOUNTANT', password: '' });
-  const [creds, setCreds] = useState<Row | null>(null);
-  const users = useQuery({ queryKey: ['users'], queryFn: () => api.get<Row[]>('/admin/users').then((r) => r.data) });
-  const add = useMutation({
-    mutationFn: () => api.post<Row>('/admin/users', f).then((r) => r.data),
-    onSuccess: (d) => { setOpen(false); setCreds({ email: f.email, ...d }); qc.invalidateQueries({ queryKey: ['users'] }); },
-    onError: (e) => toast.fail(errMsg(e)),
-  });
-  const toggle = useMutation({
-    mutationFn: (u: Row) => api.put(`/admin/users/${u.id}/active`, null, { params: { value: !u.is_active } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
-    onError: (e) => toast.fail(errMsg(e)),
-  });
-  return (
-    <>
-      {canEdit && <Button variant="contained" sx={{ mb: 2 }} onClick={() => setOpen(true)}>Add user</Button>}
-      <DataTable rows={users.data} dense
-        columns={[
-          { key: 'full_name', label: 'Name' },
-          { key: 'email', label: 'Email' },
-          { key: 'role', label: 'Role' },
-          { key: 'is_active', label: 'Status', render: (r) => <Chip size="small" label={r.is_active ? 'Active' : 'Disabled'} color={r.is_active ? 'success' : 'default'} /> },
-          { key: 'act', label: '', render: (r) => (canEdit ? <Button size="small" onClick={() => toggle.mutate(r)}>{r.is_active ? 'Disable' : 'Enable'}</Button> : null) },
-        ]} />
-      <FormDialog open={open} title="Add user" onClose={() => setOpen(false)} onSubmit={() => add.mutate()} busy={add.isPending}>
-        <TextField label="Full name" value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} required />
-        <TextField label="Email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
-        <TextField select label="Role" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
-          {['CHAIRMAN', 'SECRETARY', 'TREASURER', 'ACCOUNTANT', 'AUDITOR'].map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>)}
-        </TextField>
-        <TextField label="Initial password (optional, 8+ chars)" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
-      </FormDialog>
-      <FormDialog open={!!creds} title="User added" onClose={() => setCreds(null)} onSubmit={() => setCreds(null)} submitLabel="Done">
-        <Box>Email: <b>{creds?.email}</b></Box>
-        {creds?.temporaryPassword
-          ? <Box>Temporary password (shown once): <b>{creds.temporaryPassword}</b></Box>
-          : <Box>This person already had an account and can use their existing password.</Box>}
       </FormDialog>
     </>
   );

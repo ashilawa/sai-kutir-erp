@@ -9,6 +9,8 @@ import DataTable from '../../components/DataTable';
 import { BrandPicker, UnitTypesEditor, WingsEditor } from '../../components/StructureEditors';
 import { initials } from '../../components/Layout';
 import { BRAND_COLORS } from '../../theme';
+import { SocietyLogo, readImage } from '../../components/Brand';
+import { ROLE_LABEL } from '../../auth';
 
 const CALC_LABEL: Record<string, string> = {
   FIXED: 'Fixed', PER_SQFT: 'Per sq ft', PERCENT_OF_HEAD: '% of another charge', PARKING: 'Per vehicle', INTEREST: 'Interest', MANUAL: 'Manual',
@@ -26,6 +28,12 @@ export default function SocietyDetail() {
   const templates = useQuery({ queryKey: ['templates'], queryFn: () => api.get<Row[]>('/platform/templates').then((r) => r.data) });
   const [f, setF] = useState<Row>({});
   const [template, setTemplate] = useState('MH_CHS');
+  const logo = useMutation({
+    mutationFn: (dataUrl: string | null) => api.put(`${base}/logo`, { dataUrl }),
+    onSuccess: () => { toast.ok('Logo saved'); qc.invalidateQueries({ queryKey: ['platform-society', id] }); qc.invalidateQueries({ queryKey: ['platform-societies'] }); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  const pickLogo = async (file?: File) => { if (!file) return; try { logo.mutate(await readImage(file, 500)); } catch (e) { toast.fail((e as Error).message); } };
 
   useEffect(() => {
     if (!data) return;
@@ -64,11 +72,17 @@ export default function SocietyDetail() {
     <>
       <Button startIcon={<ArrowBackRoundedIcon />} onClick={() => nav('/platform')} sx={{ mb: 1 }}>All societies</Button>
       <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 3 }}>
-        <Avatar sx={{ width: 56, height: 56, bgcolor: s.brand_color, fontWeight: 800, fontSize: 20 }}>{initials(s.name)}</Avatar>
+        {s.logo_version ? <SocietyLogo societyId={s.id} version={s.logo_version} size={56} name={s.name} />
+          : <Avatar sx={{ width: 56, height: 56, bgcolor: s.brand_color, fontWeight: 800, fontSize: 20 }}>{initials(s.name)}</Avatar>}
         <Box sx={{ flex: 1 }}>
           <Typography variant="h5">{s.name}</Typography>
           <Typography color="text.secondary">{s.society_type}{s.city ? ` · ${s.city}` : ''} · {data.counts.units} units · {data.counts.users} users · {data.counts.bills} bills</Typography>
         </Box>
+        <Button size="small" component="label" disabled={logo.isPending}>
+          {s.logo_version ? 'Replace logo' : 'Upload logo'}
+          <input hidden type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => { pickLogo(e.target.files?.[0]); e.target.value = ''; }} />
+        </Button>
+        {s.logo_version && <Button size="small" color="error" onClick={() => logo.mutate(null)}>Remove logo</Button>}
         <StatusChip status={s.status} />
         {s.status === 'ACTIVE'
           ? <Button color="warning" variant="outlined" onClick={() => { if (window.confirm(`Suspend ${s.name}? Their users will be locked out immediately.`)) setStatus.mutate('SUSPENDED'); }}>Suspend</Button>
@@ -150,9 +164,10 @@ export default function SocietyDetail() {
 
       {tab === 3 && (
         <Section title="Committee logins">
-          <Alert severity="info" sx={{ mb: 2 }}>The society's chairman can add more committee members and residents from their own Settings.</Alert>
+          <Alert severity="info" sx={{ mb: 2 }}>The society's Super admin (the first login created at onboarding) approves residents and assigns roles to other committee members from Settings → Users & access.</Alert>
           <DataTable dense rows={data.admins} columns={[
-            { key: 'full_name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'role', label: 'Role', render: (x) => pretty(x.role) },
+            { key: 'full_name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Mobile' },
+            { key: 'role', label: 'Access', render: (x) => ROLE_LABEL[x.role] ?? pretty(x.role) }, { key: 'designation', label: 'Designation' },
           ]} />
         </Section>
       )}

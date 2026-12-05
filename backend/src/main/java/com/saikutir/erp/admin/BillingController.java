@@ -58,7 +58,17 @@ public class BillingController {
         return jdbc.sql("""
                 select ch.*, a.name as income_account_name, b.name as base_head_name,
                        (select count(*) from charge_rates cr where cr.society_id = ch.society_id and cr.charge_head_id = ch.id) as rate_count,
-                       (select count(*) from parking_slabs ps where ps.society_id = ch.society_id and ps.charge_head_id = ch.id) as slab_count
+                       (select count(*) from parking_slabs ps where ps.society_id = ch.society_id and ps.charge_head_id = ch.id) as slab_count,
+                       (select cast(json_agg(json_build_object('label', x.lbl, 'rate', x.rate, 'scope', x.ord) order by x.ord, x.lbl) as text) from (
+                           select distinct on (coalesce(cr.property_id, 0), coalesce(cr.property_type, ''))
+                                  case when cr.property_id is not null then (select coalesce(p.wing || '-', '') || p.unit_no from properties p where p.society_id = cr.society_id and p.id = cr.property_id)
+                                       when cr.property_type is not null then coalesce((select ut.name from unit_types ut where ut.society_id = cr.society_id and ut.code = cr.property_type), cr.property_type)
+                                       else 'All units' end as lbl,
+                                  cr.rate, case when cr.property_id is not null then 2 when cr.property_type is not null then 1 else 0 end as ord
+                           from charge_rates cr where cr.society_id = ch.society_id and cr.charge_head_id = ch.id and cr.effective_from <= current_date
+                           order by coalesce(cr.property_id, 0), coalesce(cr.property_type, ''), cr.effective_from desc) x) as current_rates,
+                       (select cast(json_agg(json_build_object('type', ps.vehicle_type, 'slot', ps.slot_no, 'rate', ps.rate) order by ps.vehicle_type, ps.slot_no) as text)
+                          from parking_slabs ps where ps.society_id = ch.society_id and ps.charge_head_id = ch.id) as current_slabs
                 from charge_heads ch
                 join accounts a on a.society_id = ch.society_id and a.id = ch.income_account_id
                 left join charge_heads b on b.society_id = ch.society_id and b.id = ch.base_head_id
@@ -159,7 +169,7 @@ public class BillingController {
     }
 
     @PostMapping("/templates/apply")
-    @PreAuthorize("hasAnyRole('CHAIRMAN','SECRETARY','TREASURER')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER')")
     @Transactional
     public Map<String, Object> applyTemplate(@Valid @RequestBody TemplateRequest r) {
         int n = config.applyTemplate(TenantContext.require(), r.template());
@@ -262,7 +272,7 @@ public class BillingController {
 
     /** Creates one bill per active property, posts the accounting entries. Safe to run again: billed units are skipped. */
     @PostMapping("/cycles/{id}/generate")
-    @PreAuthorize("hasAnyRole('CHAIRMAN','SECRETARY','TREASURER','ACCOUNTANT')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER','ACCOUNTANT')")
     @Transactional
     public Map<String, Object> generate(@PathVariable long id) {
         int n = jdbc.sql("select generate_cycle_bills(:sid, :c, :u)")
@@ -324,14 +334,15 @@ public class BillingController {
         Map<String, Object> bill = Rows.one(jdbc.sql("""
                 select b.*, b.total - b.paid_amount as balance, coalesce(p.wing || '-', '') || p.unit_no as unit, p.area_sqft,
                        p.property_type, ut.name as unit_type_name, ut.category as unit_category, p.wing, p.unit_no,
+                       case when s.logo_data is not null then extract(epoch from s.logo_updated_at)::bigint end as logo_version,
                        s.name as society_name, s.registration_no, s.address, s.city, s.state, s.pincode, s.email as society_email,
                        s.phone as society_phone, ss.gstin, ss.pan, ss.sac_code, ss.bill_notes, s.brand_color, ss.upi_vpa,
                        ss.gst_monthly_threshold, ss.interest_rate_pct, ss.gst_registered,
                        c.period_start, c.period_end, c.name as cycle_name,
-                       (select string_agg(m.full_name, ' & ' order by pm.is_primary desc, m.full_name)
+                       coalesce(b.billed_to, p.bill_to_name, (select string_agg(m.full_name, ' & ' order by pm.is_primary desc, m.full_name)
                           from property_members pm join members m on m.society_id = pm.society_id and m.id = pm.member_id
                          where pm.society_id = b.society_id and pm.property_id = b.property_id
-                           and pm.relation in ('OWNER','CO_OWNER') and pm.to_date is null) as owner_names
+                           and pm.relation in ('OWNER','CO_OWNER') and pm.to_date is null)) as owner_names
                 from bills b
                 join properties p on p.society_id = b.society_id and p.id = b.property_id
                 left join unit_types ut on ut.society_id = p.society_id and ut.code = p.property_type

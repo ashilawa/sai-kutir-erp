@@ -16,6 +16,7 @@ import { PageHeader, StatCard, StatusChip, useToast } from '../../components/com
 import { BrandPicker, CATEGORY_LABEL, UNIT_PRESETS } from '../../components/StructureEditors';
 import { initials } from '../../components/Layout';
 import { BRAND_COLORS } from '../../theme';
+import { SocietyLogo } from '../../components/Brand';
 
 const SOCIETY_TYPES = ['Residential', 'Mixed (residential + commercial)', 'Commercial', 'Row houses / bungalows'];
 const STEPS = ['Society details', 'Structure', 'Billing', 'Admin & branding'];
@@ -40,7 +41,7 @@ export default function Societies() {
 
   return (
     <>
-      <PageHeader title="Societies" subtitle="Every housing society on SocietyHub"
+      <PageHeader title="Societies" subtitle="Every housing society on GrihaSetu"
         actions={<Button variant="contained" startIcon={<DomainAddRoundedIcon />} onClick={() => setOpen(true)}>Onboard a society</Button>} />
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, mb: 3 }}>
         <StatCard label="Societies" value={stats.data?.societies ?? '–'} icon={<DomainAddRoundedIcon />} />
@@ -57,7 +58,8 @@ export default function Societies() {
               <Box sx={{ height: 6, bgcolor: s.brand_color ?? 'primary.main' }} />
               <CardContent>
                 <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 1.5 }}>
-                  <Avatar sx={{ bgcolor: s.brand_color ?? 'primary.main', fontWeight: 700 }}>{initials(s.name)}</Avatar>
+                  {s.logo_version ? <SocietyLogo societyId={s.id} version={s.logo_version} size={40} name={s.name} />
+                    : <Avatar sx={{ bgcolor: s.brand_color ?? 'primary.main', fontWeight: 700 }}>{initials(s.name)}</Avatar>}
                   <Box sx={{ minWidth: 0, flex: 1 }}>
                     <Typography fontWeight={700} noWrap>{s.name}</Typography>
                     <Typography variant="body2" color="text.secondary" noWrap>{s.society_type}{s.city ? ` · ${s.city}` : ''}</Typography>

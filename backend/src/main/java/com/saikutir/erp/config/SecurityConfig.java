@@ -25,9 +25,9 @@ import java.util.List;
 public class SecurityConfig {
 
     /** Roles that may read finance data. */
-    static final String[] READ_ROLES = {"CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR"};
+    static final String[] READ_ROLES = {"SUPER_ADMIN", "ADMIN", "CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR"};
     /** Roles that may change finance data. The Auditor is deliberately read-only. */
-    static final String[] WRITE_ROLES = {"CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT"};
+    static final String[] WRITE_ROLES = {"SUPER_ADMIN", "ADMIN", "CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT"};
 
     @Bean
     public PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(); }
@@ -39,7 +39,7 @@ public class SecurityConfig {
             .cors(c -> {})
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a -> a
-                .requestMatchers("/actuator/health", "/api/auth/login").permitAll()
+                .requestMatchers("/actuator/health", "/api/auth/login", "/api/auth/register", "/api/auth/register/**", "/api/public/**").permitAll()
                 .requestMatchers("/api/auth/**").authenticated()
                 .requestMatchers("/api/platform/**").hasRole("PLATFORM_ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/admin/**").hasAnyRole(READ_ROLES)

@@ -25,6 +25,24 @@ public class SocietyConfigService {
         jdbc.sql("select set_config('app.current_society_id', :s, true)").param("s", String.valueOf(sid)).query().singleRow();
     }
 
+    // ---------------------------------------------------------------- logo
+    private static final java.util.Set<String> LOGO_TYPES = java.util.Set.of("image/png", "image/jpeg", "image/webp", "image/svg+xml");
+
+    /** Stores (or with null removes) the society logo from a data URL such as "data:image/png;base64,...". */
+    public void setLogo(long sid, String dataUrl) {
+        if (dataUrl == null || dataUrl.isBlank()) {
+            jdbc.sql("update societies set logo_data = null, logo_type = null, logo_updated_at = now() where id = :id").param("id", sid).update();
+            return;
+        }
+        var m = java.util.regex.Pattern.compile("^data:([a-z/+.-]+);base64,(.+)$", java.util.regex.Pattern.DOTALL).matcher(dataUrl.trim());
+        if (!m.matches() || !LOGO_TYPES.contains(m.group(1))) throw Rows.bad("Logo must be a PNG, JPG, WEBP or SVG image");
+        byte[] bytes;
+        try { bytes = java.util.Base64.getMimeDecoder().decode(m.group(2)); } catch (IllegalArgumentException e) { throw Rows.bad("Logo file is damaged"); }
+        if (bytes.length > 512 * 1024) throw Rows.bad("Logo must be smaller than 500 KB");
+        jdbc.sql("update societies set logo_data = :d, logo_type = :t, logo_updated_at = now() where id = :id")
+            .param("d", bytes).param("t", m.group(1)).param("id", sid).update();
+    }
+
     // ---------------------------------------------------------------- unit types
     public List<Map<String, Object>> unitTypes(long sid) {
         return jdbc.sql("""

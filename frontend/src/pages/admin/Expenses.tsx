@@ -12,8 +12,8 @@ export default function Expenses() {
   const { session } = useAuth();
   const role = session?.role ?? '';
   const canWrite = WRITE_ROLES.includes(role);
-  const canApprove = ['CHAIRMAN', 'TREASURER'].includes(role);
-  const canPay = ['CHAIRMAN', 'TREASURER', 'ACCOUNTANT'].includes(role);
+  const canApprove = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'TREASURER'].includes(role);
+  const canPay = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'TREASURER', 'ACCOUNTANT'].includes(role);
   const [tab, setTab] = useState(0);
   const [open, setOpen] = useState(false);
   const [vOpen, setVOpen] = useState(false);

@@ -5,6 +5,7 @@ import { ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, dateStr, Row } from '../../api';
 import { PageHeader } from '../../components/common';
+import { GrihaSetuMark, SocietyLogo } from '../../components/Brand';
 
 const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen',
   'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -63,6 +64,10 @@ export function BillDocument({ bill }: { bill: Row }) {
       {/* Header band */}
       <Box sx={{ px: 4, py: 3, color: '#fff', background: `linear-gradient(120deg, ${brand}, ${brand}cc)`, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2}>
+          <Stack direction="row" spacing={2} alignItems="flex-start">
+          <Box sx={{ bgcolor: '#fff', borderRadius: 2, p: 0.5, display: 'flex', flexShrink: 0 }}>
+            <SocietyLogo societyId={bill.society_id} version={bill.logo_version} size={56} name={bill.society_name} />
+          </Box>
           <Box>
             <Typography sx={{ fontSize: 22, fontWeight: 800, lineHeight: 1.2 }}>{bill.society_name}</Typography>
             {bill.registration_no && <Typography sx={{ fontSize: 12.5, opacity: 0.9 }}>Regn. No. {bill.registration_no}</Typography>}
@@ -71,6 +76,7 @@ export function BillDocument({ bill }: { bill: Row }) {
               {[bill.gstin && `GSTIN ${bill.gstin}`, bill.pan && `PAN ${bill.pan}`, bill.society_phone, bill.society_email].filter(Boolean).join('  ·  ')}
             </Typography>
           </Box>
+          </Stack>
           <Box sx={{ textAlign: { sm: 'right' } }}>
             <Typography sx={{ fontSize: 13, letterSpacing: 2, textTransform: 'uppercase', opacity: 0.85 }}>{hasGst ? 'Tax Invoice' : 'Maintenance Bill'}</Typography>
             <Typography sx={{ fontSize: 20, fontWeight: 800 }}>{bill.bill_no}</Typography>
@@ -187,6 +193,10 @@ export function BillDocument({ bill }: { bill: Row }) {
           </Box>
         </Box>
         <Typography sx={{ mt: 3, fontSize: 11, color: '#9aa0ad', textAlign: 'center' }}>This is a computer-generated bill and does not require a signature.</Typography>
+        <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="center" sx={{ mt: 1, opacity: 0.75 }}>
+          <GrihaSetuMark size={14} />
+          <Typography sx={{ fontSize: 10.5, color: '#9aa0ad' }}>Generated with GrihaSetu</Typography>
+        </Stack>
       </Box>
     </Box>
   );

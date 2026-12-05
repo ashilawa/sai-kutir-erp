@@ -1,6 +1,6 @@
-# SocietyHub — Society ERP
+# GrihaSetu — society management
 
-Maintenance billing, accounts, notices and complaints for housing societies. Multi-society (SaaS-ready) from day one;
+*Bridging homes & society.* Maintenance billing, accounts, notices and complaints for housing societies. Multi-society (SaaS-ready) from day one;
 **Sai Kutir CHS** is the first customer.
 
 ## Features
@@ -17,6 +17,20 @@ Maintenance billing, accounts, notices and complaints for housing societies. Mul
   amount in words, last receipt, notes, UPI ID and signatures.
 - **Help desk** — residents raise complaints from their phone; the committee assigns, replies (or adds internal notes) and resolves.
 - **Notice board** — publish to everyone, one wing or one unit type, pin notices, and optionally email them.
+- **Access roles** — the first login created when a society is onboarded is its **Super admin**. Roles:
+  Super admin (everything, incl. granting / removing Super admin; a society always keeps at least one),
+  Admin (everything except Super admin), Chairman / Secretary (run the society, approve residents),
+  Treasurer (finance and settings), Accountant (bills, receipts, expenses), Auditor (read-only) and Member
+  (own units only). A free-text designation (Chairman, Joint Secretary…) is shown next to the role.
+- **Owner self-registration** — owners and co-owners sign up at `/register` with mobile and email (both required);
+  the committee approves them under **Approvals**. People sign in with email *or* mobile.
+- **Family access** — owners add family members from **My profile & family**; after the society approves, the family
+  member gets a view-only login for that unit. Owners can also add their own vehicles.
+- **Change of ownership** — **Units → unit → Change ownership** moves out the old owners on the sale date (their
+  logins lose access), adds the new owners, and keeps old bills in the previous owner's name. **Move out** ends a
+  single person's link. Units whose owner is not a member (e.g. unsold flats) can be billed to a builder / other name.
+- **Branding** — upload a society logo (Settings → Notices & branding, or from the platform console); without one the
+  GrihaSetu logo is used. The logo appears in the sidebar and on printed bills.
 
 | Part | Tech |
 |---|---|
@@ -50,7 +64,7 @@ First-run logins (created only when the tables are empty — **change these pass
 | Who | Email | Password |
 |---|---|---|
 | Platform admin | `platform@erp.local` | `ChangeMe@123` |
-| Sai Kutir CHS chairman | `chairman@saikutir.local` | `ChangeMe@123` |
+| Sai Kutir CHS Super admin (Chairman) | `chairman@saikutir.local` | `ChangeMe@123` |
 
 ### Optional: emailing notices
 
@@ -66,13 +80,16 @@ export APP_MAIL_FROM="Society Office <office@example.com>"
 
 pgAdmin: http://localhost:5050 (admin@local.dev / admin_dev_pw; add a server with host `postgres`, user `society_owner`).
 
-## First steps in the app (as the chairman)
+## First steps in the app (as the Super admin)
 
 1. **Settings**: check the profile, unit types and wings (Structure), billing & GST rules, brand colour and bank account / UPI ID.
 2. **Units → Import CSV** (`unit_no,wing,floor,type,area_sqft,owner_name,owner_phone,owner_email`; type is a unit-type code or name) or add units one by one. Add vehicles on each unit's **Vehicles** tab.
-3. **Billing setup → Charge heads**: apply a template or add heads, then set rates and parking slabs. Use **Preview a bill** to check a unit.
+3. **Billing setup → Charge heads**: apply a template or add heads. The **Current rate** column shows what is charged today;
+   use **Change rate** (amount, ₹/sq ft or %, e.g. non-occupancy 10%) or **Set vehicle rates** (1st car, 2nd car…) to change it
+   from a chosen date. Use **Preview a bill** to check a unit.
 4. **Billing setup → Billing cycles**: create the quarter (or month), then **Generate bills**.
-5. **Members → Create login** so members can sign in on their phones.
+5. **Settings → Users & access**: add committee logins and assign roles. Share the `/register` link with owners and
+   approve them under **Approvals** (or use **Members → Create login** for members who have mobile and email on record).
 6. Members pay via UPI and submit the UTR; **Receipts → UPI claims → Confirm** books the receipt.
 
 ## Tests of the accounting engine

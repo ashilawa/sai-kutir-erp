@@ -5,7 +5,7 @@ import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, dateStr, errMsg, money, Row, today } from '../../api';
-import { useAuth, WRITE_ROLES } from '../../auth';
+import { hasRole, useAuth, WRITE_ROLES } from '../../auth';
 import { FormDialog, PageHeader, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
 
@@ -38,14 +38,39 @@ export default function Billing() {
 
 const emptyHead = {
   id: 0, code: '', name: '', calcType: 'FIXED', incomeAccountId: '', gstApplicable: false, gstRate: '18', hsnSac: '999599',
-  rateBasis: 'PER_MONTH', baseHeadId: '', occupancy: '', gstAlways: false, description: '', sortOrder: '100', active: true,
+  rateBasis: 'PER_MONTH', baseHeadId: '', occupancy: '', gstAlways: false, description: '', sortOrder: '100', active: true, initialRate: '',
 };
+
+const parseJson = (v: unknown): Row[] => { try { return v ? JSON.parse(String(v)) : []; } catch { return []; } };
+const inr = (n: unknown) => `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const VEH_SHORT: Record<string, string> = { CAR: 'Car', TWO_WHEELER: '2-wheeler', OTHER: 'Other' };
+/** Human summary of the rate in force today, e.g. "10% of Maintenance", "₹2.50/sq ft · Shop ₹3", "Car ₹200 / ₹400". */
+export function currentRateText(x: Row): string {
+  if (x.calc_type === 'INTEREST') return 'Society interest rate';
+  if (x.calc_type === 'MANUAL') return 'Entered per bill';
+  if (x.calc_type === 'PARKING') {
+    const slabs = parseJson(x.current_slabs);
+    if (!slabs.length) return 'Not set';
+    const by: Record<string, string[]> = {};
+    slabs.forEach((s) => { (by[s.type] ??= []).push(inr(s.rate)); });
+    return Object.entries(by).map(([t, r]) => `${VEH_SHORT[t] ?? t} ${r.join(' / ')}`).join(' · ');
+  }
+  const rates = parseJson(x.current_rates);
+  if (!rates.length) return 'Not set';
+  const fmt = (r: Row) => (x.calc_type === 'PERCENT_OF_HEAD' ? `${Number(r.rate)}%` : x.calc_type === 'PER_SQFT' ? `${inr(r.rate)}/sq ft` : inr(r.rate));
+  const def = rates.find((r) => r.scope === 0);
+  const types = rates.filter((r) => r.scope === 1);
+  const units = rates.filter((r) => r.scope === 2).length;
+  const parts = [def ? fmt(def) + (x.calc_type === 'PERCENT_OF_HEAD' && x.base_head_name ? ` of ${x.base_head_name}` : '') : null,
+    ...types.map((r) => `${r.label} ${fmt(r)}`), units ? `+${units} unit override${units > 1 ? 's' : ''}` : null];
+  return parts.filter(Boolean).join(' · ');
+}
 
 function Heads() {
   const qc = useQueryClient();
   const toast = useToast();
   const { session } = useAuth();
-  const canWrite = WRITE_ROLES.includes(session?.role ?? '');
+  const canWrite = hasRole(session, WRITE_ROLES);
   const [edit, setEdit] = useState<typeof emptyHead | null>(null);
   const [rateFor, setRateFor] = useState<Row | null>(null);
   const [slabFor, setSlabFor] = useState<Row | null>(null);
@@ -66,9 +91,19 @@ function Heads() {
         occupancy: f.occupancy || null, gstAlways: f.gstApplicable && f.gstAlways, description: f.description,
         sortOrder: Number(f.sortOrder || 100), active: f.active, recurring: f.calcType !== 'MANUAL',
       };
-      return f.id ? api.put(`/admin/billing/charge-heads/${f.id}`, body) : api.post('/admin/billing/charge-heads', body);
+      if (f.id) return api.put(`/admin/billing/charge-heads/${f.id}`, body).then(() => null);
+      return api.post<Row>('/admin/billing/charge-heads', body).then(async (res) => {
+        const id = res.data.id;
+        if (f.initialRate !== '' && !['PARKING', 'INTEREST', 'MANUAL'].includes(f.calcType)) {
+          await api.post(`/admin/billing/charge-heads/${id}/rates`, { propertyType: null, propertyId: null, rate: Number(f.initialRate), effectiveFrom: today() });
+        }
+        return { id, name: f.name, code: f.code, calc_type: f.calcType, rate_basis: f.rateBasis };
+      });
     },
-    onSuccess: () => { toast.ok('Charge head saved'); setEdit(null); refresh(); },
+    onSuccess: (created) => {
+      toast.ok('Charge head saved'); setEdit(null); refresh();
+      if (created?.calc_type === 'PARKING') setSlabFor(created);
+    },
     onError: (e) => toast.fail(errMsg(e)),
   });
   const apply = useMutation({
@@ -80,7 +115,7 @@ function Heads() {
   const open = (x?: Row) => setEdit(x ? {
     id: x.id, code: x.code, name: x.name, calcType: x.calc_type, incomeAccountId: String(x.income_account_id), gstApplicable: x.gst_applicable,
     gstRate: String(Number(x.gst_rate ?? 18)), hsnSac: x.hsn_sac ?? '999599', rateBasis: x.rate_basis ?? 'PER_MONTH', baseHeadId: x.base_head_id ? String(x.base_head_id) : '',
-    occupancy: x.occupancy ?? '', gstAlways: !!x.gst_always, description: x.description ?? '', sortOrder: String(x.sort_order ?? 100), active: x.is_active,
+    occupancy: x.occupancy ?? '', gstAlways: !!x.gst_always, description: x.description ?? '', sortOrder: String(x.sort_order ?? 100), active: x.is_active, initialRate: '',
   } : { ...emptyHead });
 
   const rateText = (x: Row) => (x.calc_type === 'PARKING'
@@ -105,13 +140,16 @@ function Heads() {
       </Stack>
       <Alert severity="info" sx={{ mb: 2 }}>
         “Per month” rates are multiplied by the months in the cycle (3 for quarterly). “Per bill” rates are charged once per bill.
-        A unit's own rate wins over its unit type's rate, which wins over the default. Click a row to edit it.
+        A unit's own rate wins over its unit type's rate, which wins over the default. <b>To change an amount or percentage (e.g. NOC 10% → 12%)</b> use
+        “Change rate” — the new rate applies from the date you choose and earlier bills keep the old one. For parking use “Set vehicle rates”
+        (1st car ₹200, 2nd car ₹400 …). Click a row to edit how the head is calculated.
       </Alert>
       <DataTable rows={heads.data}
         onRowClick={canWrite ? (x) => open(x) : undefined}
         columns={[
           { key: 'name', label: 'Charge', render: (x) => <Box><Typography fontWeight={600} variant="body2">{x.name}</Typography><Typography variant="caption" color="text.secondary">{x.code}</Typography></Box> },
           { key: 'calc_type', label: 'Calculated as', render: (x) => <>{calcLabel(x.calc_type)}{x.base_head_name ? <Typography variant="caption" color="text.secondary" display="block">of {x.base_head_name}</Typography> : null}</> },
+          { key: 'current', label: 'Current rate', render: (x) => <Typography variant="body2" fontWeight={600} color={currentRateText(x) === 'Not set' ? 'warning.main' : 'text.primary'}>{currentRateText(x)}</Typography> },
           { key: 'rate_basis', label: 'Rate is', render: (x) => (['INTEREST', 'MANUAL', 'PERCENT_OF_HEAD'].includes(x.calc_type) ? '—' : x.rate_basis === 'PER_BILL' ? 'Per bill' : 'Per month') },
           { key: 'occupancy', label: 'Who pays', render: (x) => (x.occupancy ? `${x.occupancy === 'TENANTED' ? 'Tenanted' : x.occupancy === 'VACANT' ? 'Vacant' : 'Owner-occupied'} only` : 'All units') },
           { key: 'gst', label: 'GST', render: (x) => (x.gst_applicable ? `${Number(x.gst_rate)}%${x.gst_always ? ' always' : ''}` : '—') },
@@ -119,9 +157,9 @@ function Heads() {
           { key: 'is_active', label: '', render: (x) => <Chip size="small" label={x.is_active ? 'Active' : 'Inactive'} color={x.is_active ? 'success' : 'default'} variant="outlined" /> },
           { key: 'act', label: '', align: 'right', render: (x) => (
             x.calc_type === 'PARKING'
-              ? <Button size="small" onClick={(e) => { e.stopPropagation(); setSlabFor(x); }}>Vehicle rates · {rateText(x)}</Button>
+              ? <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); setSlabFor(x); }}>Set vehicle rates · {rateText(x)}</Button>
               : ['INTEREST', 'MANUAL'].includes(x.calc_type) ? null
-                : <Button size="small" onClick={(e) => { e.stopPropagation(); setRateFor(x); }}>Rates · {rateText(x)}</Button>) },
+                : <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); setRateFor(x); }}>{x.calc_type === 'PERCENT_OF_HEAD' ? 'Change %' : 'Change rate'} · {rateText(x)}</Button>) },
         ]} />
 
       {f && (
@@ -138,6 +176,12 @@ function Heads() {
               {(heads.data ?? []).filter((h) => h.id !== f.id && !['PERCENT_OF_HEAD', 'INTEREST'].includes(h.calc_type)).map((h) => <MenuItem key={h.id} value={String(h.id)}>{h.name}</MenuItem>)}
             </TextField>
           )}
+          {!f.id && !['PARKING', 'INTEREST', 'MANUAL'].includes(f.calcType) && (
+            <TextField label={f.calcType === 'PERCENT_OF_HEAD' ? 'Percentage (%)' : f.calcType === 'PER_SQFT' ? 'Rate (₹ per sq ft)' : 'Amount (₹)'} type="number"
+              value={f.initialRate} onChange={(e) => set({ initialRate: e.target.value })}
+              helperText="Default rate for all units from today. Unit-type or unit-wise rates can be added later with “Change rate”." />
+          )}
+          {!f.id && f.calcType === 'PARKING' && <Alert severity="info">After saving, you will set the per-vehicle rates (1st, 2nd, 3rd car / two-wheeler).</Alert>}
           <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
             {!['INTEREST', 'MANUAL', 'PERCENT_OF_HEAD'].includes(f.calcType) && (
               <TextField select label="Rate is" value={f.rateBasis} onChange={(e) => set({ rateBasis: e.target.value })}>
@@ -354,7 +398,7 @@ function Cycles() {
   const qc = useQueryClient();
   const toast = useToast();
   const { session } = useAuth();
-  const canWrite = WRITE_ROLES.includes(session?.role ?? '');
+  const canWrite = hasRole(session, WRITE_ROLES);
   const [open, setOpen] = useState(false);
   const iso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get<Row>('/admin/settings').then((x) => x.data) });

@@ -33,7 +33,10 @@ public class SettingsController {
     private final AuditService audit;
     private final PasswordEncoder encoder;
 
-    public SettingsController(JdbcClient jdbc, AuditService audit, PasswordEncoder encoder) {
+    private final com.saikutir.erp.common.SocietyConfigService config;
+
+    public SettingsController(JdbcClient jdbc, AuditService audit, PasswordEncoder encoder, com.saikutir.erp.common.SocietyConfigService config) {
+        this.config = config;
         this.jdbc = jdbc;
         this.audit = audit;
         this.encoder = encoder;
@@ -43,7 +46,7 @@ public class SettingsController {
     public Map<String, Object> settings() {
         long sid = TenantContext.require();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("society", jdbc.sql("select id, name, society_type, brand_color, registration_no, address, city, state, pincode, email, phone from societies where id = :sid")
+        out.put("society", jdbc.sql("select id, name, society_type, brand_color, case when logo_data is not null then extract(epoch from logo_updated_at)::bigint end as logo_version, registration_no, address, city, state, pincode, email, phone from societies where id = :sid")
                 .param("sid", sid).query().singleRow());
         out.put("settings", jdbc.sql("select * from society_settings where society_id = :sid").param("sid", sid).query().singleRow());
         out.put("financialYears", jdbc.sql("select id, label, start_date, end_date, is_closed from financial_years where society_id = :sid order by start_date desc")
@@ -52,7 +55,7 @@ public class SettingsController {
     }
 
     @PutMapping("/settings")
-    @PreAuthorize("hasAnyRole('CHAIRMAN','SECRETARY','TREASURER')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER')")
     @Transactional
     public Map<String, Object> update(@RequestBody SettingsRequest r) {
         jdbc.sql("""
@@ -82,7 +85,7 @@ public class SettingsController {
     }
 
     @PutMapping("/settings/profile")
-    @PreAuthorize("hasAnyRole('CHAIRMAN','SECRETARY')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY')")
     @Transactional
     public Map<String, Object> updateProfile(@Valid @RequestBody ProfileRequest r) {
         jdbc.sql("""
@@ -105,48 +108,18 @@ public class SettingsController {
                 """).param("sid", TenantContext.require()).param("t", type).query().listOfRows();
     }
 
-    @GetMapping("/users")
-    public List<Map<String, Object>> users() {
-        return jdbc.sql("""
-                select u.id, u.full_name, u.email, su.role, su.is_active from society_users su join users u on u.id = su.user_id
-                where su.society_id = :sid order by su.role, u.full_name
-                """).param("sid", TenantContext.require()).query().listOfRows();
-    }
+    record LogoRequest(String dataUrl) {}
 
-    @PostMapping("/users")
-    @PreAuthorize("hasAnyRole('CHAIRMAN','SECRETARY')")
-    @Transactional
-    public Map<String, Object> addUser(@Valid @RequestBody UserRequest r) {
-        if (!List.of("CHAIRMAN", "SECRETARY", "TREASURER", "ACCOUNTANT", "AUDITOR", "MEMBER").contains(r.role())) throw Rows.bad("Invalid role");
+    @PutMapping("/settings/logo")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY')")
+    public Map<String, Object> logo(@RequestBody LogoRequest r) {
         long sid = TenantContext.require();
-        var existing = jdbc.sql("select id from users where lower(email) = lower(:e)").param("e", r.email().trim()).query(Long.class).optional();
-        String temp = null;
-        long uid;
-        if (existing.isPresent()) {
-            uid = existing.get();
-        } else {
-            temp = r.password() != null && r.password().length() >= 8 ? r.password() : "Welcome@" + (1000 + new java.util.Random().nextInt(9000));
-            uid = jdbc.sql("insert into users (email, password_hash, full_name) values (:e, :h, :n) returning id")
-                .param("e", r.email().trim()).param("h", encoder.encode(temp)).param("n", r.fullName().trim()).query(Long.class).single();
-        }
-        jdbc.sql("""
-                insert into society_users (society_id, user_id, role) values (:sid, :u, :role)
-                on conflict (society_id, user_id) do update set role = excluded.role, is_active = true
-                """).param("sid", sid).param("u", uid).param("role", r.role()).update();
-        audit.log("USER_ADDED", "user", uid, Map.of("role", r.role()));
+        config.setLogo(sid, r.dataUrl());
+        audit.log(r.dataUrl() == null ? "LOGO_REMOVED" : "LOGO_UPDATED", "society", sid, Map.of());
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("userId", uid);
-        out.put("temporaryPassword", temp);
+        out.put("logoVersion", jdbc.sql("select case when logo_data is not null then extract(epoch from logo_updated_at)::bigint end from societies where id = :id")
+                .param("id", sid).query(Long.class).optional().orElse(null));
         return out;
-    }
-
-    @PutMapping("/users/{id}/active")
-    @PreAuthorize("hasAnyRole('CHAIRMAN','SECRETARY')")
-    public Map<String, Object> setActive(@PathVariable long id, @RequestParam boolean value) {
-        jdbc.sql("update society_users set is_active = :v where society_id = :sid and user_id = :u")
-            .param("v", value).param("sid", TenantContext.require()).param("u", id).update();
-        audit.log(value ? "USER_ENABLED" : "USER_DISABLED", "user", id, Map.of());
-        return Map.of("status", "ok");
     }
 
     @GetMapping("/audit-logs")

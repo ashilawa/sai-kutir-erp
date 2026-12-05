@@ -80,7 +80,7 @@ public class DevDataInitializer implements ApplicationRunner {
                 .param("s", sid).update();
             long uid = jdbc.sql("insert into users (email, password_hash, full_name) values (:e, :h, 'Chairman') returning id")
                     .param("e", chairmanEmail).param("h", encoder.encode(chairmanPassword)).query(Long.class).single();
-            jdbc.sql("insert into society_users (society_id, user_id, role) values (:s, :u, 'CHAIRMAN')")
+            jdbc.sql("insert into society_users (society_id, user_id, role, designation) values (:s, :u, 'SUPER_ADMIN', 'Chairman')")
                 .param("s", sid).param("u", uid).update();
             log.warn("Created society 'Sai Kutir CHS' with chairman login {} — change the password.", chairmanEmail);
         }

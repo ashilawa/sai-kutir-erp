@@ -63,7 +63,7 @@ export default function MemberUnit() {
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ mb: 2 }}>
         <Tab label="Bills" /><Tab label="Statement" /><Tab label="Payments" /><Tab label="Vehicles" />
       </Tabs>
-      {tab === 3 && <VehiclesPanel propertyId={id!} canWrite={false} source="member" />}
+      {tab === 3 && <VehiclesPanel propertyId={id!} canWrite={unit?.relation === 'OWNER' || unit?.relation === 'CO_OWNER'} source="member" />}
       {tab === 0 && (
         <DataTable rows={bills.data} dense empty="No bills yet." onRowClick={(r) => setBillId(r.id)}
           columns={[

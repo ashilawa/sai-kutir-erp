@@ -88,7 +88,7 @@ public class ExpenseController {
 
     /** Only the Chairman or Treasurer can approve; posting happens inside the database transaction. */
     @PostMapping("/expenses/{id}/approve")
-    @PreAuthorize("hasAnyRole('CHAIRMAN','TREASURER')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','TREASURER')")
     @Transactional
     public Map<String, Object> approve(@PathVariable long id) {
         long entry = jdbc.sql("select approve_expense(:sid, :id, :u)")
@@ -98,7 +98,7 @@ public class ExpenseController {
     }
 
     @PostMapping("/expenses/{id}/pay")
-    @PreAuthorize("hasAnyRole('CHAIRMAN','TREASURER','ACCOUNTANT')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','TREASURER','ACCOUNTANT')")
     @Transactional
     public Map<String, Object> pay(@PathVariable long id, @Valid @RequestBody PayRequest r) {
         long entry = jdbc.sql("select pay_expense(:sid, :id, :d, :m, cast(:ref as text), cast(:bank as bigint), :u)")

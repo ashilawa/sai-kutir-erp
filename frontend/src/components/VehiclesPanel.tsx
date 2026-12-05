@@ -24,13 +24,13 @@ export default function VehiclesPanel({ propertyId, canWrite, source }: { proper
   const save = useMutation({
     mutationFn: () => {
       const body = { vehicleType: f!.vehicleType, regNo: f!.regNo, makeModel: f!.makeModel, parkingSlot: f!.parkingSlot, billable: f!.billable, active: f!.active };
-      return f!.id ? api.put(`/admin/properties/${propertyId}/vehicles/${f!.id}`, body) : api.post(`/admin/properties/${propertyId}/vehicles`, body);
+      return f!.id ? api.put(`/admin/properties/${propertyId}/vehicles/${f!.id}`, body) : api.post(`/${source}/properties/${propertyId}/vehicles`, body);
     },
     onSuccess: () => { toast.ok('Vehicle saved'); setF(null); refresh(); },
     onError: (e) => toast.fail(errMsg(e)),
   });
   const remove = useMutation({
-    mutationFn: (id: number) => api.delete(`/admin/properties/${propertyId}/vehicles/${id}`),
+    mutationFn: (id: number) => api.delete(`/${source}/properties/${propertyId}/vehicles/${id}`),
     onSuccess: () => { toast.ok('Vehicle removed'); refresh(); },
     onError: (e) => toast.fail(errMsg(e)),
   });
@@ -40,7 +40,7 @@ export default function VehiclesPanel({ propertyId, canWrite, source }: { proper
     <Box>
       {canWrite && <Button variant="outlined" sx={{ mb: 2 }} onClick={() => setF({ ...blank })}>Add vehicle</Button>}
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        Parking is billed per active, billable vehicle: the 1st car, 2nd car, 3rd car each at their own rate (set under Billing setup → parking head).
+        Parking is billed per active, billable vehicle: the 1st car, 2nd car, 3rd car each at their own rate (set under Billing setup → parking head).{source === 'member' && canWrite ? ' Vehicles you add here are added to the parking charges from the next bill.' : ''}
       </Typography>
       {rows.length === 0 && <Typography color="text.secondary">No vehicles registered.</Typography>}
       <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
@@ -58,7 +58,7 @@ export default function VehiclesPanel({ propertyId, canWrite, source }: { proper
               : <Chip size="small" label={v.is_active ? 'Not billed' : 'Removed'} />}
             {canWrite && v.is_active && (
               <>
-                <Button size="small" onClick={() => setF({ id: v.id, vehicleType: v.vehicle_type, regNo: v.reg_no, makeModel: v.make_model ?? '', parkingSlot: v.parking_slot ?? '', billable: v.is_billable, active: v.is_active })}>Edit</Button>
+                {source === 'admin' && <Button size="small" onClick={() => setF({ id: v.id, vehicleType: v.vehicle_type, regNo: v.reg_no, makeModel: v.make_model ?? '', parkingSlot: v.parking_slot ?? '', billable: v.is_billable, active: v.is_active })}>Edit</Button>}
                 <Button size="small" color="error" onClick={() => { if (window.confirm(`Remove ${v.reg_no}? It will stop being billed from the next bill.`)) remove.mutate(v.id); }}>Remove</Button>
               </>
             )}
@@ -73,7 +73,7 @@ export default function VehiclesPanel({ propertyId, canWrite, source }: { proper
           <TextField label="Registration no (e.g. MH43AB1234)" value={f.regNo} onChange={(e) => setF({ ...f, regNo: e.target.value.toUpperCase() })} required />
           <TextField label="Make / model" value={f.makeModel} onChange={(e) => setF({ ...f, makeModel: e.target.value })} />
           <TextField label="Parking slot" value={f.parkingSlot} onChange={(e) => setF({ ...f, parkingSlot: e.target.value })} />
-          <FormControlLabel control={<Checkbox checked={f.billable} onChange={(e) => setF({ ...f, billable: e.target.checked })} />} label="Charge parking for this vehicle" />
+          {source === 'admin' && <FormControlLabel control={<Checkbox checked={f.billable} onChange={(e) => setF({ ...f, billable: e.target.checked })} />} label="Charge parking for this vehicle" />}
         </FormDialog>
       )}
     </Box>

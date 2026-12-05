@@ -1,4 +1,4 @@
-import { Button, Chip, MenuItem, TextField } from '@mui/material';
+import { Button, Chip, MenuItem, Stack, TextField, Tooltip } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, errMsg, Row } from '../../api';
@@ -13,6 +13,8 @@ export default function Members() {
   const canWrite = WRITE_ROLES.includes(session?.role ?? '');
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ fullName: '', phone: '', email: '', propertyId: '', relation: 'OWNER' });
+  const [edit, setEdit] = useState<Row | null>(null);
+  const [onlyMissing, setOnlyMissing] = useState(false);
   const [creds, setCreds] = useState<{ email: string; password: string | null } | null>(null);
 
   const members = useQuery({ queryKey: ['members'], queryFn: () => api.get<Row[]>('/admin/members').then((r) => r.data) });
@@ -23,6 +25,12 @@ export default function Members() {
     onSuccess: () => { toast.ok('Member added'); setOpen(false); qc.invalidateQueries({ queryKey: ['members'] }); },
     onError: (e) => toast.fail(errMsg(e)),
   });
+  const update = useMutation({
+    mutationFn: () => api.put(`/admin/members/${edit!.id}`, { fullName: edit!.full_name, phone: edit!.phone, email: edit!.email }),
+    onSuccess: () => { toast.ok('Member updated'); setEdit(null); qc.invalidateQueries({ queryKey: ['members'] }); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  const missing = (members.data ?? []).filter((m) => m.missing_contact).length;
   const login = useMutation({
     mutationFn: (id: number) => api.post<Row>(`/admin/members/${id}/login`).then((r) => r.data),
     onSuccess: (d) => { setCreds({ email: d.email, password: d.temporaryPassword }); qc.invalidateQueries({ queryKey: ['members'] }); },
@@ -31,28 +39,42 @@ export default function Members() {
 
   return (
     <>
-      <PageHeader title="Members" subtitle="Owners and tenants" actions={canWrite ? <Button variant="contained" onClick={() => setOpen(true)}>Add member</Button> : undefined} />
-      <DataTable rows={members.data}
+      <PageHeader title="Members" subtitle="Owners, co-owners and family members with access" actions={canWrite ? <Button variant="contained" onClick={() => setOpen(true)}>Add member</Button> : undefined} />
+      {missing > 0 && (
+        <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+          <Chip color="warning" variant={onlyMissing ? 'filled' : 'outlined'} onClick={() => setOnlyMissing(!onlyMissing)}
+            label={`${missing} member(s) missing mobile or email — ${onlyMissing ? 'show all' : 'show only these'}`} />
+        </Stack>
+      )}
+      <DataTable rows={members.data ? members.data.filter((m) => !onlyMissing || m.missing_contact) : undefined}
         columns={[
-          { key: 'full_name', label: 'Name' },
+          { key: 'full_name', label: 'Name', render: (r) => <span>{r.full_name}{r.missing_contact ? <Tooltip title="Mobile and email are required for portal access"><Chip size="small" color="warning" label="Contact missing" sx={{ ml: 1 }} /></Tooltip> : null}</span> },
           { key: 'units', label: 'Units' },
           { key: 'phone', label: 'Phone' },
           { key: 'email', label: 'Email' },
           { key: 'has_login', label: 'Portal access', render: (r) => (r.has_login ? <Chip size="small" color="success" label="Active" />
-            : canWrite ? <Button size="small" onClick={() => login.mutate(r.id)}>Create login</Button> : '') },
+            : canWrite && !r.missing_contact ? <Button size="small" onClick={() => login.mutate(r.id)}>Create login</Button> : '') },
+          { key: 'act', label: '', align: 'right', render: (r) => (canWrite ? <Button size="small" onClick={() => setEdit({ ...r, phone: r.phone ?? '', email: r.email ?? '' })}>Edit</Button> : null) },
         ]} />
       <FormDialog open={open} title="Add member" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} busy={create.isPending}>
         <TextField label="Full name" value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} required />
-        <TextField label="Phone" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
-        <TextField label="Email (needed for portal login)" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+        <TextField label="Mobile number" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} required />
+        <TextField label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
         <TextField select label="Unit (optional)" value={f.propertyId} onChange={(e) => setF({ ...f, propertyId: e.target.value })}>
           <MenuItem value="">None</MenuItem>
           {(props.data ?? []).map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.wing ? `${p.wing}-` : ''}{p.unit_no}</MenuItem>)}
         </TextField>
         <TextField select label="Relation" value={f.relation} onChange={(e) => setF({ ...f, relation: e.target.value })}>
-          {['OWNER', 'CO_OWNER', 'TENANT', 'FAMILY'].map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>)}
+          {[['OWNER', 'Owner'], ['CO_OWNER', 'Co-owner'], ['FAMILY', 'Family member']].map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
         </TextField>
       </FormDialog>
+      {edit && (
+        <FormDialog open title="Edit member" onClose={() => setEdit(null)} onSubmit={() => update.mutate()} busy={update.isPending}>
+          <TextField label="Full name" value={edit.full_name} onChange={(e) => setEdit({ ...edit, full_name: e.target.value })} required />
+          <TextField label="Mobile number" value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} />
+          <TextField label="Email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} />
+        </FormDialog>
+      )}
       <FormDialog open={!!creds} title="Login created" onClose={() => setCreds(null)} onSubmit={() => setCreds(null)} submitLabel="Done">
         <div>Email: <b>{creds?.email}</b></div>
         {creds?.password

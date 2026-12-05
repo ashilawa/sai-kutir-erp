@@ -25,6 +25,9 @@ import Tickets from './pages/admin/Tickets';
 import Notices from './pages/admin/Notices';
 import MemberTickets from './pages/member/MemberTickets';
 import MemberNotices from './pages/member/MemberNotices';
+import MemberProfile from './pages/member/MemberProfile';
+import Approvals from './pages/admin/Approvals';
+import Register from './pages/Register';
 
 function Guard({ children, allow }: { children: ReactNode; allow: 'admin' | 'member' | 'platform' }) {
   const { session } = useAuth();
@@ -41,6 +44,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
       <Route path="/select-society" element={session ? <SelectSociety /> : <Navigate to="/login" replace />} />
 
       <Route path="/admin" element={<Guard allow="admin"><Layout portal="admin" /></Guard>}>
@@ -59,6 +63,7 @@ export default function App() {
         <Route path="vehicles" element={<Vehicles />} />
         <Route path="tickets" element={<Tickets />} />
         <Route path="notices" element={<Notices />} />
+        <Route path="approvals" element={<Approvals />} />
       </Route>
 
       <Route path="/member" element={<Guard allow="member"><Layout portal="member" /></Guard>}>
@@ -66,6 +71,7 @@ export default function App() {
         <Route path="units/:id" element={<MemberUnit />} />
         <Route path="notices" element={<MemberNotices />} />
         <Route path="tickets" element={<MemberTickets />} />
+        <Route path="profile" element={<MemberProfile />} />
       </Route>
 
       <Route path="/platform" element={<Guard allow="platform"><Layout portal="platform" /></Guard>}>

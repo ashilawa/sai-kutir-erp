@@ -89,7 +89,7 @@ export default function Properties() {
           { key: 'property_type', label: 'Type', render: (r) => <Chip size="small" variant="outlined" color={CATEGORY_COLOR[r.category] ?? 'default'} label={r.unit_type_name ?? r.property_type} /> },
           { key: 'occupancy', label: 'Occupancy', render: (r) => (r.occupancy ? pretty(r.occupancy) : '—') },
           { key: 'area_sqft', label: 'Area (sq ft)', align: 'right' },
-          { key: 'owners', label: 'Owner(s)' },
+          { key: 'owners', label: 'Owner(s)', render: (r) => r.bill_to_name ? <span>{r.owners ? `${r.owners} · ` : ''}<i>Bill to: {r.bill_to_name}</i></span> : (r.owners ?? '—') },
           { key: 'vehicles', label: 'Vehicles', align: 'right', render: (r) => (Number(r.vehicles ?? 0) || '—') },
           { key: 'balance', label: 'Balance', align: 'right', render: (r) => (
             Number(r.balance) > 0 ? <Chip size="small" color="error" label={`Due ${money(r.balance)}`} />

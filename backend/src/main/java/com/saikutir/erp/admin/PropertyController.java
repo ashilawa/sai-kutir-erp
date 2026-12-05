@@ -1,5 +1,8 @@
 package com.saikutir.erp.admin;
 
+import com.saikutir.erp.common.Accounts;
+import org.springframework.security.access.prepost.PreAuthorize;
+
 import com.saikutir.erp.common.AuditService;
 import com.saikutir.erp.common.Rows;
 import com.saikutir.erp.security.TenantContext;
@@ -22,9 +25,12 @@ import java.util.*;
 public class PropertyController {
 
     record PropertyRequest(@NotBlank String unitNo, String wing, Integer floor, @NotBlank String propertyType,
-                           @NotNull BigDecimal areaSqft, String occupancy, String status) {}
+                           @NotNull BigDecimal areaSqft, String occupancy, String status, String billToName) {}
+    record NewOwner(@NotBlank String fullName, @NotBlank String phone, @NotBlank String email, String relation) {}
+    record TransferRequest(@NotNull java.time.LocalDate effectiveDate, List<@Valid NewOwner> owners, String billToName, Boolean keepFamily) {}
 
     private final JdbcClient jdbc;
+    @org.springframework.beans.factory.annotation.Autowired private Accounts accounts;
     private final AuditService audit;
 
     public PropertyController(JdbcClient jdbc, AuditService audit) {
@@ -35,7 +41,7 @@ public class PropertyController {
     @GetMapping
     public List<Map<String, Object>> list() {
         return jdbc.sql("""
-                select p.id, p.unit_no, p.wing, p.floor, p.property_type, ut.name as unit_type_name, ut.category,
+                select p.id, p.unit_no, p.wing, p.floor, p.property_type, ut.name as unit_type_name, ut.category, p.bill_to_name,
                        p.area_sqft, p.occupancy, p.status, coalesce(b.balance, 0) as balance,
                        (select count(*) from vehicles v where v.society_id = p.society_id and v.property_id = p.id and v.is_active) as vehicles,
                        (select string_agg(m.full_name, ', ' order by m.full_name)
@@ -66,9 +72,9 @@ public class PropertyController {
         validate(r);
         ensureWing(r.wing());
         long id = jdbc.sql("""
-                insert into properties (society_id, unit_no, wing, floor, property_type, area_sqft, occupancy)
-                values (:sid, :unit, :wing, :floor, :type, :area, :occ) returning id
-                """)
+                insert into properties (society_id, unit_no, wing, floor, property_type, area_sqft, occupancy, bill_to_name)
+                values (:sid, :unit, :wing, :floor, :type, :area, :occ, :bt) returning id
+                """).param("bt", blankToNull(r.billToName()))
             .param("sid", TenantContext.require()).param("unit", r.unitNo().trim()).param("wing", blankToNull(r.wing()))
             .param("floor", r.floor()).param("type", r.propertyType()).param("area", r.areaSqft())
             .param("occ", blankToNull(r.occupancy())).query(Long.class).single();
@@ -83,9 +89,9 @@ public class PropertyController {
         ensureWing(r.wing());
         int n = jdbc.sql("""
                 update properties set unit_no = :unit, wing = :wing, floor = :floor, property_type = :type,
-                       area_sqft = :area, occupancy = :occ, status = coalesce(:status, status)
+                       area_sqft = :area, occupancy = :occ, status = coalesce(:status, status), bill_to_name = :bt
                 where society_id = :sid and id = :id
-                """)
+                """).param("bt", blankToNull(r.billToName()))
             .param("sid", TenantContext.require()).param("id", id).param("unit", r.unitNo().trim())
             .param("wing", blankToNull(r.wing())).param("floor", r.floor()).param("type", r.propertyType())
             .param("area", r.areaSqft()).param("occ", blankToNull(r.occupancy())).param("status", blankToNull(r.status()))
@@ -93,6 +99,48 @@ public class PropertyController {
         if (n == 0) throw Rows.bad("Property not found");
         audit.log("PROPERTY_UPDATED", "property", id, Map.of("unit", r.unitNo()));
         return Map.of("id", id);
+    }
+
+    /**
+     * Change of ownership (flat sold / transferred). Ends every current owner, co-owner and family link on the
+     * effective date, removes portal access of people who no longer have any unit, and links the new owners.
+     * Bills and the unit's ledger stay with the unit, so arrears carry over to the new owner.
+     */
+    @PostMapping("/{id}/transfer")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER')")
+    @Transactional
+    public Map<String, Object> transfer(@PathVariable long id, @Valid @RequestBody TransferRequest r) {
+        long sid = TenantContext.require();
+        Rows.one(jdbc.sql("select id from properties where society_id = :sid and id = :id").param("sid", sid).param("id", id).query().listOfRows(), "Unit");
+        List<NewOwner> owners = r.owners() == null ? List.of() : r.owners();
+        if (owners.isEmpty() && (r.billToName() == null || r.billToName().isBlank())) {
+            throw Rows.bad("Add the new owner, or a name to bill (e.g. the builder) until the new owner registers");
+        }
+        // Freeze the current billing name on this unit's existing bills before the owners change.
+        jdbc.sql("""
+                update bills b set billed_to = coalesce(p.bill_to_name, (select string_agg(m.full_name, ' & ' order by pm.is_primary desc, m.full_name)
+                          from property_members pm join members m on m.society_id = pm.society_id and m.id = pm.member_id
+                         where pm.society_id = b.society_id and pm.property_id = b.property_id and pm.relation in ('OWNER','CO_OWNER') and pm.to_date is null))
+                from properties p where p.society_id = b.society_id and p.id = b.property_id
+                  and b.society_id = :sid and b.property_id = :p and b.billed_to is null
+                """).param("sid", sid).param("p", id).update();
+        int ended = jdbc.sql("""
+                update property_members set to_date = :d
+                where society_id = :sid and property_id = :p and to_date is null
+                  and (relation in ('OWNER','CO_OWNER','TENANT') or (relation = 'FAMILY' and not :keep))
+                """).param("d", r.effectiveDate()).param("sid", sid).param("p", id).param("keep", Boolean.TRUE.equals(r.keepFamily())).update();
+        boolean first = true;
+        for (NewOwner o : owners) {
+            String phone = Accounts.mobile(o.phone()), email = Accounts.email(o.email());
+            long memberId = accounts.ensureMember(sid, o.fullName(), email, phone, null);
+            accounts.link(sid, id, memberId, "CO_OWNER".equals(o.relation()) ? "CO_OWNER" : "OWNER", first, r.effectiveDate());
+            first = false;
+        }
+        jdbc.sql("update properties set bill_to_name = :b where society_id = :sid and id = :id")
+            .param("b", blankToNull(r.billToName())).param("sid", sid).param("id", id).update();
+        int revoked = accounts.revokeOrphanMembers(sid);
+        audit.log("OWNERSHIP_TRANSFERRED", "property", id, Map.of("ended", ended, "newOwners", owners.size(), "loginsRevoked", revoked));
+        return Map.of("ended", ended, "newOwners", owners.size(), "loginsRevoked", revoked);
     }
 
     /**

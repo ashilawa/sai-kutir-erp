@@ -4,7 +4,8 @@ import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import QrCode2RoundedIcon from '@mui/icons-material/QrCode2Rounded';
 import { FormEvent, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { GrihaSetuLogo } from '../components/Brand';
 import { errMsg } from '../api';
 import { homeFor, useAuth } from '../auth';
 
@@ -48,10 +49,7 @@ export default function Login() {
         display: { xs: 'none', md: 'flex' }, flexDirection: 'column', justifyContent: 'space-between', p: 6, color: '#fff',
         background: 'radial-gradient(1200px 600px at 10% 10%, #5c6bc0 0%, transparent 60%), linear-gradient(135deg, #283593 0%, #1a1f3a 100%)',
       }}>
-        <Stack direction="row" spacing={1.5} alignItems="center">
-          <Box sx={{ width: 40, height: 40, borderRadius: 2.5, bgcolor: alpha('#fff', 0.16), display: 'grid', placeItems: 'center', fontWeight: 800 }}>SH</Box>
-          <Typography variant="h6" fontWeight={800}>SocietyHub</Typography>
-        </Stack>
+        <GrihaSetuLogo size={44} light tagline />
         <Box sx={{ maxWidth: 520 }}>
           <Typography variant="h4" sx={{ fontSize: 38, lineHeight: 1.15, mb: 2 }}>Run your housing society like a well-kept home.</Typography>
           <Typography sx={{ color: alpha('#fff', 0.75), mb: 4 }}>Maintenance billing, accounts, notices and complaints — for the committee and every resident, in one place.</Typography>
@@ -65,24 +63,28 @@ export default function Login() {
             ))}
           </Box>
         </Box>
-        <Typography variant="caption" sx={{ color: alpha('#fff', 0.5) }}>Built for co-operative housing societies in India</Typography>
+        <Typography variant="caption" sx={{ color: alpha('#fff', 0.5) }}>GrihaSetu · built for co-operative housing societies in India</Typography>
       </Box>
 
       <Box sx={{ display: 'grid', placeItems: 'center', p: 3 }}>
         <Box sx={{ width: '100%', maxWidth: 380 }}>
+          <Box sx={{ display: { xs: 'block', md: 'none' }, mb: 3 }}><GrihaSetuLogo size={40} tagline /></Box>
           <Typography variant="h4" sx={{ mb: 0.5 }}>Welcome back</Typography>
           <Typography color="text.secondary" sx={{ mb: 4 }}>Sign in to your society account.</Typography>
           <form onSubmit={submit}>
             <Stack spacing={2.25}>
               {error && <Alert severity="error">{error}</Alert>}
-              <TextField size="medium" label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required autoFocus />
+              <TextField size="medium" label="Email or mobile number" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required autoFocus />
               <TextField size="medium" label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
               <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ py: 1.4 }}>{busy ? 'Signing in…' : 'Sign in'}</Button>
             </Stack>
           </form>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 4 }}>
-            Residents: your society office creates your login. Forgot your password? Ask the secretary to reset it.
-          </Typography>
+          <Box sx={{ mt: 4, p: 2, borderRadius: 3, bgcolor: alpha('#3949ab', 0.06) }}>
+            <Typography fontWeight={700}>Flat owner, new here?</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Register with your mobile number and email. Your society committee approves it.</Typography>
+            <Button component={RouterLink} to="/register" variant="outlined" fullWidth>Register as owner</Button>
+          </Box>
+          <Typography variant="caption" color="text.secondary" sx={{ mt: 2, display: 'block' }}>Forgot your password? Ask your society secretary to reset it.</Typography>
         </Box>
       </Box>
     </Box>

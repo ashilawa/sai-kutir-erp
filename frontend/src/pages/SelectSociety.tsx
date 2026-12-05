@@ -1,4 +1,4 @@
-import { Alert, Avatar, Box, Card, CardActionArea, CardContent, Stack, Typography } from '@mui/material';
+import { Alert, Avatar, Box, Button, Card, CardActionArea, CardContent, Stack, Typography } from '@mui/material';
 import AdminPanelSettingsRoundedIcon from '@mui/icons-material/AdminPanelSettingsRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { useState } from 'react';
@@ -9,7 +9,7 @@ import { initials } from '../components/Layout';
 import { pretty } from '../components/common';
 
 export default function SelectSociety() {
-  const { session, selectSociety, enterPlatform } = useAuth();
+  const { session, selectSociety, enterPlatform, logout } = useAuth();
   const nav = useNavigate();
   const [error, setError] = useState('');
 
@@ -48,9 +48,16 @@ export default function SelectSociety() {
         {session?.user.platformAdmin && row('platform',
           <Avatar sx={{ bgcolor: '#1a1f3a' }}><AdminPanelSettingsRoundedIcon /></Avatar>, 'Platform console', 'Onboard and configure societies',
           () => { enterPlatform(); nav('/platform'); })}
-        {session && session.societies.length === 0 && !session.user.platformAdmin && (
-          <Alert severity="info">Your account is not linked to any active society. Contact your society administrator.</Alert>
+        {(session?.requests ?? []).filter((r) => r.status !== 'APPROVED' || !session?.societies.some((s) => s.id === r.society_id)).map((r) => (
+          <Alert key={r.id} severity={r.status === 'PENDING' ? 'info' : r.status === 'REJECTED' ? 'warning' : 'success'}>
+            <b>{r.society_name}</b> · {r.unit_text}: {r.status === 'PENDING' ? 'your registration is waiting for the committee to approve it.'
+              : r.status === 'REJECTED' ? `registration was not approved${r.note ? ` — ${r.note}` : ''}. Contact the society office.` : 'approved — sign out and sign in again.'}
+          </Alert>
+        ))}
+        {session && session.societies.length === 0 && !session.user.platformAdmin && (session.requests ?? []).length === 0 && (
+          <Alert severity="info">Your account is not linked to any active society. Register your flat or contact your society office.</Alert>
         )}
+        <Button onClick={() => { logout(); nav('/login'); }} sx={{ alignSelf: 'flex-start' }}>Sign out</Button>
       </Stack>
     </Box>
   );

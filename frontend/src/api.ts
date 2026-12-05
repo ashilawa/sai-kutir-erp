@@ -12,6 +12,10 @@ export interface Session {
   societyType?: string;
   brandColor?: string;
   role?: string;
+  designation?: string;
+  hasUnits?: boolean;
+  logoVersion?: number | null;
+  requests?: Row[];
 }
 
 const KEY = 'erp.session';

@@ -23,38 +23,45 @@ import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import AdminPanelSettingsRoundedIcon from '@mui/icons-material/AdminPanelSettingsRounded';
 import { ReactNode, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../auth';
+import { APPROVER_ROLES, COMMITTEE_ROLES, ROLE_LABEL, hasRole, useAuth } from '../auth';
+import { GrihaSetuMark, SocietyLogo } from './Brand';
+import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
+import HowToRegRoundedIcon from '@mui/icons-material/HowToRegRounded';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api';
 
 const WIDTH = 256;
 
-interface NavItem { label: string; to: string; icon: ReactNode }
+interface NavItem { label: string; to: string; icon: ReactNode; roles?: string[]; badge?: number }
 interface NavGroup { title?: string; items: NavItem[] }
 
 const ADMIN_NAV: NavGroup[] = [
   { items: [{ label: 'Dashboard', to: '/admin', icon: <SpaceDashboardRoundedIcon /> }] },
   { title: 'Community', items: [
     { label: 'Units', to: '/admin/properties', icon: <ApartmentRoundedIcon /> },
-    { label: 'Members', to: '/admin/members', icon: <PeopleAltRoundedIcon /> },
-    { label: 'Vehicles', to: '/admin/vehicles', icon: <DirectionsCarRoundedIcon /> },
-    { label: 'Notices', to: '/admin/notices', icon: <CampaignRoundedIcon /> },
-    { label: 'Help desk', to: '/admin/tickets', icon: <SupportAgentRoundedIcon /> },
+    { label: 'Members', to: '/admin/members', icon: <PeopleAltRoundedIcon />, roles: [...COMMITTEE_ROLES, 'ACCOUNTANT'] },
+    { label: 'Approvals', to: '/admin/approvals', icon: <HowToRegRoundedIcon />, roles: APPROVER_ROLES },
+    { label: 'Vehicles', to: '/admin/vehicles', icon: <DirectionsCarRoundedIcon />, roles: [...COMMITTEE_ROLES, 'ACCOUNTANT'] },
+    { label: 'Notices', to: '/admin/notices', icon: <CampaignRoundedIcon />, roles: COMMITTEE_ROLES },
+    { label: 'Help desk', to: '/admin/tickets', icon: <SupportAgentRoundedIcon />, roles: COMMITTEE_ROLES },
   ] },
   { title: 'Finance', items: [
-    { label: 'Billing setup', to: '/admin/billing', icon: <TuneRoundedIcon /> },
+    { label: 'Billing setup', to: '/admin/billing', icon: <TuneRoundedIcon />, roles: [...COMMITTEE_ROLES, 'ACCOUNTANT', 'AUDITOR'] },
     { label: 'Bills', to: '/admin/bills', icon: <ReceiptLongRoundedIcon /> },
     { label: 'Receipts', to: '/admin/payments', icon: <PaymentsRoundedIcon /> },
     { label: 'Expenses', to: '/admin/expenses', icon: <ShoppingCartRoundedIcon /> },
     { label: 'Reports', to: '/admin/reports', icon: <InsightsRoundedIcon /> },
   ] },
   { title: 'Administration', items: [
-    { label: 'Settings', to: '/admin/settings', icon: <SettingsRoundedIcon /> },
-    { label: 'Audit log', to: '/admin/audit', icon: <HistoryRoundedIcon /> },
+    { label: 'Settings', to: '/admin/settings', icon: <SettingsRoundedIcon />, roles: COMMITTEE_ROLES },
+    { label: 'Audit log', to: '/admin/audit', icon: <HistoryRoundedIcon />, roles: [...COMMITTEE_ROLES, 'AUDITOR'] },
   ] },
 ];
 const MEMBER_NAV: NavGroup[] = [{ items: [
   { label: 'My home', to: '/member', icon: <HomeRoundedIcon /> },
   { label: 'Notices', to: '/member/notices', icon: <CampaignRoundedIcon /> },
   { label: 'Help desk', to: '/member/tickets', icon: <SupportAgentRoundedIcon /> },
+  { label: 'My profile & family', to: '/member/profile', icon: <PersonRoundedIcon /> },
 ] }];
 const PLATFORM_NAV: NavGroup[] = [{ items: [{ label: 'Societies', to: '/platform', icon: <DomainAddRoundedIcon /> }] }];
 
@@ -73,7 +80,17 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
-  const groups = portal === 'admin' ? ADMIN_NAV : portal === 'member' ? MEMBER_NAV : PLATFORM_NAV;
+  const canApprove = portal === 'admin' && hasRole(session, APPROVER_ROLES);
+  const pending = useQuery({ queryKey: ['access-pending'], enabled: canApprove, refetchInterval: 60000,
+    queryFn: () => api.get('/admin/access-requests/count').then((r) => Number(r.data.pending)) });
+  const base = portal === 'admin' ? ADMIN_NAV : portal === 'member' ? MEMBER_NAV : PLATFORM_NAV;
+  let groups: NavGroup[] = base
+    .map((g) => ({ ...g, items: g.items.filter((it) => !it.roles || hasRole(session, it.roles))
+      .map((it) => (it.to === '/admin/approvals' ? { ...it, badge: pending.data } : it)) }))
+    .filter((g) => g.items.length > 0);
+  // Committee members who also own a flat get a link to their own bills; residents of the admin portal get a way back.
+  if (portal === 'admin' && session?.hasUnits) groups = [...groups, { title: 'Personal', items: [{ label: 'My flat & bills', to: '/member', icon: <HomeRoundedIcon /> }] }];
+  if (portal === 'member' && session?.role && session.role !== 'MEMBER') groups = [...groups, { title: 'Committee', items: [{ label: 'Society admin', to: '/admin', icon: <SpaceDashboardRoundedIcon /> }] }];
   const title = portal === 'platform' ? 'Platform console' : session?.societyName ?? '';
   const subtitle = portal === 'platform' ? 'Platform' : session?.societyType ?? 'Society';
   const isActive = (to: string) => (ROOTS.includes(to) ? loc.pathname === to : loc.pathname.startsWith(to));
@@ -85,11 +102,9 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
       background: `linear-gradient(180deg, ${p.dark} 0%, #161b2e 100%)`,
     }}>
       <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: 2.5, py: 2.25 }}>
-        <Box sx={{ width: 38, height: 38, borderRadius: 2.5, display: 'grid', placeItems: 'center', bgcolor: alpha('#fff', 0.14), fontWeight: 800, fontSize: 16, color: '#fff' }}>
-          {portal === 'platform' ? 'SH' : initials(session?.societyName)}
-        </Box>
+        {portal === 'platform' ? <GrihaSetuMark size={38} /> : <SocietyLogo societyId={session?.societyId} version={session?.logoVersion} size={38} name={session?.societyName} />}
         <Box sx={{ minWidth: 0 }}>
-          <Typography fontWeight={750} noWrap sx={{ color: '#fff', lineHeight: 1.2 }}>{portal === 'platform' ? 'SocietyHub' : session?.societyName}</Typography>
+          <Typography fontWeight={750} noWrap sx={{ color: '#fff', lineHeight: 1.2 }}>{portal === 'platform' ? 'GrihaSetu' : session?.societyName}</Typography>
           <Typography variant="caption" noWrap sx={{ color: alpha('#fff', 0.6), display: 'block' }}>{subtitle}</Typography>
         </Box>
       </Stack>
@@ -111,13 +126,17 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
                   }}>
                   <ListItemIcon sx={{ minWidth: 36, color: 'inherit', '& svg': { fontSize: 20 } }}>{it.icon}</ListItemIcon>
                   <ListItemText primary={it.label} primaryTypographyProps={{ fontSize: 14, fontWeight: active ? 650 : 500 }} />
+                  {!!it.badge && <Box sx={{ minWidth: 22, height: 22, px: 0.75, borderRadius: 11, bgcolor: '#ff7043', color: '#fff', fontSize: 12, fontWeight: 700, display: 'grid', placeItems: 'center' }}>{it.badge}</Box>}
                 </ListItemButton>
               );
             })}
           </List>
         ))}
       </Box>
-      <Box sx={{ p: 2, color: alpha('#fff', 0.45), fontSize: 11 }}>SocietyHub · maintenance, accounts & community</Box>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ p: 2, color: alpha('#fff', 0.55), fontSize: 11 }}>
+        <GrihaSetuMark size={20} />
+        <span>Powered by <b style={{ color: '#fff' }}>GrihaSetu</b></span>
+      </Stack>
     </Box>
   );
 
@@ -145,7 +164,7 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
             <Box onClick={(e) => setAnchor(e.currentTarget)} sx={{ display: 'flex', alignItems: 'center', gap: 1, cursor: 'pointer', borderRadius: 3, px: 1, py: 0.5, '&:hover': { bgcolor: 'action.hover' } }}>
               <Box sx={{ textAlign: 'right', display: { xs: 'none', sm: 'block' } }}>
                 <Typography variant="body2" fontWeight={650} lineHeight={1.2}>{session?.user.name}</Typography>
-                <Typography variant="caption" color="text.secondary">{session?.role ? session.role.charAt(0) + session.role.slice(1).toLowerCase() : 'Platform admin'}</Typography>
+                <Typography variant="caption" color="text.secondary">{session?.role ? [ROLE_LABEL[session.role] ?? session.role, session.designation].filter((x, i, a) => x && a.indexOf(x) === i).join(' · ') : 'Platform admin'}</Typography>
               </Box>
               <Avatar sx={{ width: 36, height: 36, bgcolor: 'primary.main', fontSize: 14, fontWeight: 700 }}>{initials(session?.user.name)}</Avatar>
             </Box>
@@ -156,6 +175,9 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
               {session?.user.platformAdmin && session.societyId ? (
                 <MenuItem onClick={() => { setAnchor(null); enterPlatform(); nav('/platform'); }}><ListItemIcon><AdminPanelSettingsRoundedIcon fontSize="small" /></ListItemIcon>Platform console</MenuItem>
               ) : null}
+              {session?.societyId && (
+                <MenuItem onClick={() => { setAnchor(null); nav('/member/profile'); }}><ListItemIcon><PersonRoundedIcon fontSize="small" /></ListItemIcon>My profile & password</MenuItem>
+              )}
               <MenuItem onClick={() => { setAnchor(null); logout(); nav('/login'); }}><ListItemIcon><LogoutRoundedIcon fontSize="small" /></ListItemIcon>Sign out</MenuItem>
             </Menu>
           </Toolbar>

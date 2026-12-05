@@ -40,6 +40,7 @@ public class MemberController {
     public List<Map<String, Object>> list() {
         return jdbc.sql("""
                 select m.id, m.full_name, m.phone, m.email, m.user_id is not null as has_login,
+                       (m.phone is null or m.phone = '' or m.email is null or m.email = '') as missing_contact,
                        (select string_agg(coalesce(p.wing || '-', '') || p.unit_no || ' (' || pm.relation || ')', ', ')
                           from property_members pm join properties p on p.society_id = pm.society_id and p.id = pm.property_id
                          where pm.society_id = m.society_id and pm.member_id = m.id and pm.to_date is null) as units
@@ -60,9 +61,15 @@ public class MemberController {
     @Transactional
     public Map<String, Object> create(@Valid @RequestBody MemberRequest r) {
         long sid = TenantContext.require();
-        long id = jdbc.sql("insert into members (society_id, full_name, phone, email) values (:sid, :n, :p, :e) returning id")
-            .param("sid", sid).param("n", r.fullName().trim()).param("p", PropertyController.blankToNull(r.phone()))
-            .param("e", PropertyController.blankToNull(r.email())).query(Long.class).single();
+        String phone = com.saikutir.erp.common.Accounts.mobile(r.phone()), email = com.saikutir.erp.common.Accounts.email(r.email());
+        boolean dup = jdbc.sql("select count(*) from members where society_id = :sid and (lower(email) = :e or regexp_replace(coalesce(phone,''), '\\D', '', 'g') like '%' || :p)")
+            .param("sid", sid).param("e", email).param("p", phone).query(Long.class).single() > 0;
+        if (dup && r.propertyId() == null) throw Rows.bad("A member with this mobile or email already exists");
+        long id = dup
+            ? jdbc.sql("select id from members where society_id = :sid and (lower(email) = :e or regexp_replace(coalesce(phone,''), '\\D', '', 'g') like '%' || :p) order by id limit 1")
+                .param("sid", sid).param("e", email).param("p", phone).query(Long.class).single()
+            : jdbc.sql("insert into members (society_id, full_name, phone, email) values (:sid, :n, :p, :e) returning id")
+                .param("sid", sid).param("n", r.fullName().trim()).param("p", phone).param("e", email).query(Long.class).single();
         if (r.propertyId() != null) link(sid, r.propertyId(), id, r.relation(), r.primary());
         audit.log("MEMBER_CREATED", "member", id, Map.of("name", r.fullName()));
         return Map.of("id", id);
@@ -77,19 +84,40 @@ public class MemberController {
         return Map.of("status", "linked");
     }
 
-    /** Ends a member's association with a unit (e.g. tenant moved out, ownership transferred). */
+    record MemberUpdate(@NotBlank String fullName, String phone, String email) {}
+
+    @PutMapping("/members/{id}")
+    @Transactional
+    public Map<String, Object> update(@PathVariable long id, @Valid @RequestBody MemberUpdate r) {
+        String phone = com.saikutir.erp.common.Accounts.mobile(r.phone()), email = com.saikutir.erp.common.Accounts.email(r.email());
+        int n = jdbc.sql("update members set full_name = :n, phone = :p, email = :e where society_id = :sid and id = :id")
+            .param("n", r.fullName().trim()).param("p", phone).param("e", email).param("sid", TenantContext.require()).param("id", id).update();
+        if (n == 0) throw Rows.bad("Member not found");
+        audit.log("MEMBER_UPDATED", "member", id, Map.of());
+        return Map.of("status", "ok");
+    }
+
+    /** Moves a person out of a unit (sold, transferred, family member left). Their portal access ends if they have no other unit. */
     @PostMapping("/properties/{id}/members/{linkId}/end")
-    public Map<String, Object> endLink(@PathVariable long id, @PathVariable long linkId) {
-        int n = jdbc.sql("update property_members set to_date = current_date where society_id = :sid and property_id = :p and id = :l and to_date is null")
-            .param("sid", TenantContext.require()).param("p", id).param("l", linkId).update();
+    @Transactional
+    public Map<String, Object> endLink(@PathVariable long id, @PathVariable long linkId, @RequestParam(required = false) java.time.LocalDate date) {
+        long sid = TenantContext.require();
+        int n = jdbc.sql("update property_members set to_date = coalesce(cast(:d as date), current_date) where society_id = :sid and property_id = :p and id = :l and to_date is null")
+            .param("d", date).param("sid", sid).param("p", id).param("l", linkId).update();
         if (n == 0) throw Rows.bad("Link not found");
+        jdbc.sql("""
+                update society_users su set is_active = false
+                where su.society_id = :sid and su.role = 'MEMBER' and su.is_active
+                  and not exists (select 1 from members m join property_members pm on pm.society_id = m.society_id and pm.member_id = m.id and pm.to_date is null
+                                  where m.society_id = su.society_id and m.user_id = su.user_id)
+                """).param("sid", sid).update();
         audit.log("MEMBER_UNLINKED", "property", id, Map.of("linkId", linkId));
         return Map.of("status", "ended");
     }
 
     /** Creates (or links) a login so the member can use the member portal. Returns a temporary password once. */
     @PostMapping("/members/{id}/login")
-    @PreAuthorize("hasAnyRole('CHAIRMAN','SECRETARY','TREASURER')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER')")
     @Transactional
     public Map<String, Object> createLogin(@PathVariable long id) {
         long sid = TenantContext.require();
@@ -121,7 +149,7 @@ public class MemberController {
 
     private void link(long sid, long propertyId, long memberId, String relation, Boolean primary) {
         String rel = relation == null || relation.isBlank() ? "OWNER" : relation;
-        if (!List.of("OWNER", "CO_OWNER", "TENANT", "FAMILY").contains(rel)) throw Rows.bad("Invalid relation");
+        if (!List.of("OWNER", "CO_OWNER", "FAMILY").contains(rel)) throw Rows.bad("Invalid relation — use Owner, Co-owner or Family");
         jdbc.sql("""
                 insert into property_members (society_id, property_id, member_id, relation, is_primary, from_date)
                 values (:sid, :p, :m, :rel, :prim, current_date)

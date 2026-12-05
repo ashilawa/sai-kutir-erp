@@ -4,7 +4,7 @@ import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, errMsg, Row } from '../api';
-import { useToast } from './common';
+import { FormDialog, useToast } from './common';
 
 export const CATEGORY_LABEL: Record<string, string> = { RESIDENTIAL: 'Residential', COMMERCIAL: 'Commercial', OTHER: 'Other / amenity' };
 export const CATEGORY_COLOR: Record<string, 'primary' | 'secondary' | 'default'> = { RESIDENTIAL: 'primary', COMMERCIAL: 'secondary', OTHER: 'default' };
@@ -26,6 +26,7 @@ export function UnitTypesEditor({ base, canEdit = true }: { base: string; canEdi
   const toast = useToast();
   const [name, setName] = useState('');
   const [category, setCategory] = useState('RESIDENTIAL');
+  const [edit, setEdit] = useState<Row | null>(null);
   const key = ['unit-types', base];
   const types = useQuery({ queryKey: key, queryFn: () => (base === '/admin'
     ? api.get<Row[]>('/admin/unit-types').then((r) => r.data)
@@ -40,6 +41,10 @@ export function UnitTypesEditor({ base, canEdit = true }: { base: string; canEdi
   const toggle = useMutation({
     mutationFn: (t: Row) => api.put(`${base}/unit-types/${t.id}`, { name: t.name, category: t.category, active: !t.is_active }),
     onSuccess: refresh, onError: (e) => toast.fail(errMsg(e)),
+  });
+  const rename = useMutation({
+    mutationFn: () => api.put(`${base}/unit-types/${edit!.id}`, { name: edit!.name, category: edit!.category, active: edit!.is_active }),
+    onSuccess: () => { setEdit(null); refresh(); toast.ok('Unit type updated'); }, onError: (e) => toast.fail(errMsg(e)),
   });
   const del = useMutation({
     mutationFn: (id: number) => api.delete(`${base}/unit-types/${id}`),
@@ -57,6 +62,7 @@ export function UnitTypesEditor({ base, canEdit = true }: { base: string; canEdi
               <Typography variant="caption" color="text.secondary">Code {t.code} · {t.unit_count} unit{Number(t.unit_count) === 1 ? '' : 's'}</Typography>
             </Box>
             <Chip size="small" label={CATEGORY_LABEL[t.category] ?? t.category} color={CATEGORY_COLOR[t.category]} variant="outlined" />
+            {canEdit && <Button size="small" onClick={() => setEdit({ ...t })}>Edit</Button>}
             {canEdit && <Button size="small" onClick={() => toggle.mutate(t)}>{t.is_active ? 'Deactivate' : 'Activate'}</Button>}
             {canEdit && Number(t.unit_count) === 0 && (
               <Tooltip title="Delete"><IconButton size="small" onClick={() => { if (window.confirm(`Delete unit type "${t.name}"?`)) del.mutate(t.id); }}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton></Tooltip>
@@ -72,6 +78,15 @@ export function UnitTypesEditor({ base, canEdit = true }: { base: string; canEdi
           </TextField>
           <Button variant="contained" startIcon={<AddRoundedIcon />} disabled={!name.trim() || add.isPending} onClick={() => add.mutate()}>Add</Button>
         </Stack>
+      )}
+      {edit && (
+        <FormDialog open title={`Edit unit type — ${edit.code}`} onClose={() => setEdit(null)} onSubmit={() => rename.mutate()} busy={rename.isPending}>
+          <TextField label="Name" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} required
+            helperText="The code stays the same, so existing units and rates are unaffected." />
+          <TextField select label="Category" value={edit.category} onChange={(e) => setEdit({ ...edit, category: e.target.value })}>
+            {Object.entries(CATEGORY_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+          </TextField>
+        </FormDialog>
       )}
     </Box>
   );
