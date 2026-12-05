@@ -7,6 +7,7 @@ import { useAuth, WRITE_ROLES } from '../../auth';
 import { FormDialog, PageHeader, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
 import ReceiptDialog from './ReceiptDialog';
+import VehiclesPanel from '../../components/VehiclesPanel';
 
 export default function PropertyDetail() {
   const { id } = useParams();
@@ -45,7 +46,7 @@ export default function PropertyDetail() {
     <>
       <PageHeader
         title={p ? `Unit ${unit}` : 'Unit'}
-        subtitle={p ? `${p.property_type} · ${p.area_sqft} sq ft` : undefined}
+        subtitle={p ? `${p.unit_type_name ?? p.property_type} · ${Number(p.area_sqft)} sq ft${p.occupancy ? ` · ${String(p.occupancy).replace('_', ' ').toLowerCase()}` : ''}` : undefined}
         actions={
           <>
             <Button onClick={() => nav('/admin/properties')}>Back</Button>
@@ -58,7 +59,7 @@ export default function PropertyDetail() {
           : balance < 0 ? <Chip color="success" label={`Advance ${money(-balance)}`} /> : <Chip label="No dues" />}
       </Box>
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ mb: 2 }}>
-        <Tab label="Ledger" /><Tab label="Bills" /><Tab label="Members" />
+        <Tab label="Ledger" /><Tab label="Bills" /><Tab label="Members" /><Tab label="Vehicles" />
       </Tabs>
 
       {tab === 0 && (
@@ -98,6 +99,8 @@ export default function PropertyDetail() {
             ]} />
         </>
       )}
+
+      {tab === 3 && <VehiclesPanel propertyId={id!} canWrite={canWrite} source="admin" />}
 
       <ReceiptDialog open={receipt} onClose={() => setReceipt(false)} fixedPropertyId={Number(id)} />
       <FormDialog open={addMember} title="Add owner / tenant" onClose={() => setAddMember(false)} onSubmit={() => addM.mutate()} busy={addM.isPending}>

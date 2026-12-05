@@ -55,7 +55,7 @@ export default function Bills() {
         </TextField>
         <TextField select size="small" label="Cycle" value={cycleId} onChange={(e) => setCycleId(e.target.value)} sx={{ minWidth: 200 }}>
           <MenuItem value="">All</MenuItem>
-          {cycles.data?.map((c) => <MenuItem key={c.id} value={String(c.id)}>{c.name}</MenuItem>)}
+          {(cycles.data ?? []).map((c) => <MenuItem key={c.id} value={String(c.id)}>{c.name}</MenuItem>)}
         </TextField>
       </Stack>
       <DataTable rows={bills.data} onRowClick={(r) => nav(`/admin/bills/${r.id}`)} dense
@@ -71,12 +71,12 @@ export default function Bills() {
         ]} />
       <FormDialog open={open} title="Ad hoc bill" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} busy={create.isPending} submitLabel="Create bill">
         <TextField select label="Unit" value={f.propertyId} onChange={(e) => setF({ ...f, propertyId: e.target.value })} required>
-          {props.data?.map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.wing ? `${p.wing}-` : ''}{p.unit_no} — {p.owners ?? ''}</MenuItem>)}
+          {(props.data ?? []).map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.wing ? `${p.wing}-` : ''}{p.unit_no} — {p.owners ?? ''}</MenuItem>)}
         </TextField>
         <TextField select label="Charge" value={f.chargeHeadId} onChange={(e) => setF({ ...f, chargeHeadId: e.target.value })} required
           helperText="A charge head applies its GST setting; an income account is billed without GST unless you set it up as a charge head.">
-          {heads.data?.map((h) => <MenuItem key={`h${h.id}`} value={`h${h.id}`}>{h.name}</MenuItem>)}
-          {accounts.data?.map((a) => <MenuItem key={`a${a.id}`} value={`a${a.id}`}>{a.name} (income account)</MenuItem>)}
+          {(heads.data ?? []).map((h) => <MenuItem key={`h${h.id}`} value={`h${h.id}`}>{h.name}</MenuItem>)}
+          {(accounts.data ?? []).map((a) => <MenuItem key={`a${a.id}`} value={`a${a.id}`}>{a.name} (income account)</MenuItem>)}
         </TextField>
         <TextField label="Description (e.g. Plumbing repair)" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
         <TextField label="Amount (₹, before GST)" type="number" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required />

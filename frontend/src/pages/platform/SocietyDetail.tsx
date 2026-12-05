@@ -1,0 +1,161 @@
+import { Alert, Avatar, Box, Button, Checkbox, Chip, FormControlLabel, MenuItem, Stack, Tab, Tabs, TextField, Typography } from '@mui/material';
+import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { api, errMsg, Row } from '../../api';
+import { PageHeader, Section, StatusChip, pretty, useToast } from '../../components/common';
+import DataTable from '../../components/DataTable';
+import { BrandPicker, UnitTypesEditor, WingsEditor } from '../../components/StructureEditors';
+import { initials } from '../../components/Layout';
+import { BRAND_COLORS } from '../../theme';
+
+const CALC_LABEL: Record<string, string> = {
+  FIXED: 'Fixed', PER_SQFT: 'Per sq ft', PERCENT_OF_HEAD: '% of another charge', PARKING: 'Per vehicle', INTEREST: 'Interest', MANUAL: 'Manual',
+};
+
+export default function SocietyDetail() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [tab, setTab] = useState(0);
+  const base = `/platform/societies/${id}`;
+  const { data } = useQuery({ queryKey: ['platform-society', id], queryFn: () => api.get<Row>(base).then((r) => r.data) });
+  const plans = useQuery({ queryKey: ['plans'], queryFn: () => api.get<Row[]>('/platform/plans').then((r) => r.data) });
+  const templates = useQuery({ queryKey: ['templates'], queryFn: () => api.get<Row[]>('/platform/templates').then((r) => r.data) });
+  const [f, setF] = useState<Row>({});
+  const [template, setTemplate] = useState('MH_CHS');
+
+  useEffect(() => {
+    if (!data) return;
+    const s = data.society, st = data.settings;
+    setF({
+      name: s.name, societyType: s.society_type, registrationNo: s.registration_no ?? '', address: s.address ?? '', city: s.city ?? '',
+      state: s.state ?? '', pincode: s.pincode ?? '', email: s.email ?? '', phone: s.phone ?? '', brandColor: s.brand_color,
+      gstRegistered: st.gst_registered, gstin: st.gstin ?? '', pan: st.pan ?? '', billingFrequency: st.billing_frequency,
+      dueDays: st.due_days, interestRatePct: st.interest_rate_pct, planCode: data.plan?.code ?? 'TRIAL',
+    });
+  }, [data]);
+
+  const save = useMutation({
+    mutationFn: () => api.put(base, { ...f, dueDays: Number(f.dueDays), interestRatePct: Number(f.interestRatePct) }),
+    onSuccess: () => { toast.ok('Saved'); qc.invalidateQueries({ queryKey: ['platform-society', id] }); qc.invalidateQueries({ queryKey: ['platform-societies'] }); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  const apply = useMutation({
+    mutationFn: () => api.post(`${base}/apply-template`, { template }),
+    onSuccess: () => { toast.ok('Charge heads updated from template'); qc.invalidateQueries({ queryKey: ['platform-society', id] }); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  const setStatus = useMutation({
+    mutationFn: (status: string) => api.put(`${base}/status`, { status }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['platform-society', id] }); qc.invalidateQueries({ queryKey: ['platform-societies'] }); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+
+  if (!data) return <Typography>Loading…</Typography>;
+  const s = data.society;
+  const field = (k: string, label: string, extra: object = {}) => (
+    <TextField label={label} value={f[k] ?? ''} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} />
+  );
+
+  return (
+    <>
+      <Button startIcon={<ArrowBackRoundedIcon />} onClick={() => nav('/platform')} sx={{ mb: 1 }}>All societies</Button>
+      <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 3 }}>
+        <Avatar sx={{ width: 56, height: 56, bgcolor: s.brand_color, fontWeight: 800, fontSize: 20 }}>{initials(s.name)}</Avatar>
+        <Box sx={{ flex: 1 }}>
+          <Typography variant="h5">{s.name}</Typography>
+          <Typography color="text.secondary">{s.society_type}{s.city ? ` · ${s.city}` : ''} · {data.counts.units} units · {data.counts.users} users · {data.counts.bills} bills</Typography>
+        </Box>
+        <StatusChip status={s.status} />
+        {s.status === 'ACTIVE'
+          ? <Button color="warning" variant="outlined" onClick={() => { if (window.confirm(`Suspend ${s.name}? Their users will be locked out immediately.`)) setStatus.mutate('SUSPENDED'); }}>Suspend</Button>
+          : <Button variant="outlined" onClick={() => setStatus.mutate('ACTIVE')}>Activate</Button>}
+      </Stack>
+
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3 }} variant="scrollable">
+        <Tab label="Profile & billing" /><Tab label="Structure" /><Tab label="Charge heads" /><Tab label="Administrators" />
+      </Tabs>
+
+      {tab === 0 && (
+        <>
+          <Section title="Society profile">
+            <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
+              {field('name', 'Name')}
+              {field('societyType', 'Type (any name, e.g. Residential, Mixed, IT park)')}
+              {field('registrationNo', 'Registration no')}
+              {field('phone', 'Phone')}
+              {field('address', 'Address', { sx: { gridColumn: '1 / -1' } })}
+              {field('city', 'City')}
+              {field('state', 'State')}
+              {field('pincode', 'PIN code')}
+              {field('email', 'Email')}
+            </Box>
+          </Section>
+          <Section title="Billing & tax">
+            <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' } }}>
+              <TextField select label="Billing frequency" value={f.billingFrequency ?? 'QUARTERLY'} onChange={(e) => setF({ ...f, billingFrequency: e.target.value })}>
+                <MenuItem value="MONTHLY">Monthly</MenuItem><MenuItem value="QUARTERLY">Quarterly</MenuItem>
+              </TextField>
+              {field('dueDays', 'Pay within (days)', { type: 'number' })}
+              {field('interestRatePct', 'Interest on arrears % p.a.', { type: 'number' })}
+              <FormControlLabel control={<Checkbox checked={!!f.gstRegistered} onChange={(e) => setF({ ...f, gstRegistered: e.target.checked })} />} label="GST registered" />
+              {field('gstin', 'GSTIN')}
+              {field('pan', 'PAN')}
+              <TextField select label="Plan" value={f.planCode ?? 'TRIAL'} onChange={(e) => setF({ ...f, planCode: e.target.value })}>
+                {(plans.data ?? []).map((p) => <MenuItem key={p.code} value={p.code}>{p.name}</MenuItem>)}
+              </TextField>
+            </Box>
+          </Section>
+          <Section title="Brand colour" subtitle="Used across this society's app — sidebar, buttons and the printed bill.">
+            <BrandPicker value={f.brandColor ?? ''} onChange={(v) => setF({ ...f, brandColor: v })} colors={BRAND_COLORS} />
+          </Section>
+          <Button variant="contained" size="large" onClick={() => save.mutate()} disabled={save.isPending}>Save changes</Button>
+        </>
+      )}
+
+      {tab === 1 && (
+        <>
+          <Section title="Unit types" subtitle="Residential, commercial or anything else — named the way this society names them.">
+            <UnitTypesEditor base={base} />
+          </Section>
+          <Section title="Wings / buildings"><WingsEditor base={base} /></Section>
+        </>
+      )}
+
+      {tab === 2 && (
+        <>
+          <Section title="Apply a charge template" subtitle="Adds or updates heads with the template's codes. Existing bills are never changed.">
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+              <TextField select value={template} onChange={(e) => setTemplate(e.target.value)} sx={{ flex: 1 }}>
+                {(templates.data ?? []).map((t) => <MenuItem key={t.code} value={t.code}>{t.description}</MenuItem>)}
+              </TextField>
+              <Button variant="contained" onClick={() => { if (window.confirm('Apply this template? Matching heads and their default rates will be overwritten.')) apply.mutate(); }}>Apply</Button>
+            </Stack>
+          </Section>
+          <Section title="Current charge heads" subtitle="Rates and rules are edited by the society under Billing setup.">
+            <DataTable dense rows={data.chargeHeads}
+              columns={[
+                { key: 'name', label: 'Charge' },
+                { key: 'code', label: 'Code' },
+                { key: 'calc_type', label: 'Calculated', render: (x) => CALC_LABEL[x.calc_type] ?? x.calc_type },
+                { key: 'rate_basis', label: 'Rate is', render: (x) => (x.rate_basis === 'PER_BILL' ? 'Per bill' : 'Per month') },
+                { key: 'is_active', label: '', render: (x) => <Chip size="small" label={x.is_active ? 'Active' : 'Inactive'} /> },
+              ]} />
+          </Section>
+        </>
+      )}
+
+      {tab === 3 && (
+        <Section title="Committee logins">
+          <Alert severity="info" sx={{ mb: 2 }}>The society's chairman can add more committee members and residents from their own Settings.</Alert>
+          <DataTable dense rows={data.admins} columns={[
+            { key: 'full_name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'role', label: 'Role', render: (x) => pretty(x.role) },
+          ]} />
+        </Section>
+      )}
+    </>
+  );
+}

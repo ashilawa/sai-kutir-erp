@@ -1,8 +1,19 @@
-import { Alert, Box, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Stack, TextField, Typography, alpha } from '@mui/material';
+import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
+import SupportAgentRoundedIcon from '@mui/icons-material/SupportAgentRounded';
+import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
+import QrCode2RoundedIcon from '@mui/icons-material/QrCode2Rounded';
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { errMsg } from '../api';
 import { homeFor, useAuth } from '../auth';
+
+const FEATURES = [
+  { icon: <ReceiptLongRoundedIcon />, title: 'GST-ready maintenance bills', text: 'Per sq ft, fixed, parking per vehicle, interest — generated for every unit in one click.' },
+  { icon: <QrCode2RoundedIcon />, title: 'Pay by UPI', text: 'Members pay from their phone and submit the UTR; the treasurer confirms in seconds.' },
+  { icon: <SupportAgentRoundedIcon />, title: 'Help desk', text: 'Leakage, lift, security — raise a ticket and follow it to closure.' },
+  { icon: <CampaignRoundedIcon />, title: 'Notice board', text: 'Publish notices to everyone, a wing or shop owners — with optional email.' },
+];
 
 export default function Login() {
   const { login, selectSociety } = useAuth();
@@ -32,21 +43,48 @@ export default function Login() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2, bgcolor: 'background.default' }}>
-      <Card sx={{ width: '100%', maxWidth: 400 }}>
-        <CardContent>
-          <Typography variant="h5" fontWeight={700} gutterBottom>Society ERP</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Sign in to manage maintenance, accounts and payments.</Typography>
+    <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1.1fr 1fr' }, bgcolor: 'background.default' }}>
+      <Box sx={{
+        display: { xs: 'none', md: 'flex' }, flexDirection: 'column', justifyContent: 'space-between', p: 6, color: '#fff',
+        background: 'radial-gradient(1200px 600px at 10% 10%, #5c6bc0 0%, transparent 60%), linear-gradient(135deg, #283593 0%, #1a1f3a 100%)',
+      }}>
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <Box sx={{ width: 40, height: 40, borderRadius: 2.5, bgcolor: alpha('#fff', 0.16), display: 'grid', placeItems: 'center', fontWeight: 800 }}>SH</Box>
+          <Typography variant="h6" fontWeight={800}>SocietyHub</Typography>
+        </Stack>
+        <Box sx={{ maxWidth: 520 }}>
+          <Typography variant="h4" sx={{ fontSize: 38, lineHeight: 1.15, mb: 2 }}>Run your housing society like a well-kept home.</Typography>
+          <Typography sx={{ color: alpha('#fff', 0.75), mb: 4 }}>Maintenance billing, accounts, notices and complaints — for the committee and every resident, in one place.</Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+            {FEATURES.map((f) => (
+              <Box key={f.title} sx={{ p: 2, borderRadius: 3, bgcolor: alpha('#fff', 0.07), border: `1px solid ${alpha('#fff', 0.1)}` }}>
+                <Box sx={{ color: '#c5cae9', mb: 1 }}>{f.icon}</Box>
+                <Typography fontWeight={700} fontSize={14}>{f.title}</Typography>
+                <Typography fontSize={12.5} sx={{ color: alpha('#fff', 0.65), mt: 0.5 }}>{f.text}</Typography>
+              </Box>
+            ))}
+          </Box>
+        </Box>
+        <Typography variant="caption" sx={{ color: alpha('#fff', 0.5) }}>Built for co-operative housing societies in India</Typography>
+      </Box>
+
+      <Box sx={{ display: 'grid', placeItems: 'center', p: 3 }}>
+        <Box sx={{ width: '100%', maxWidth: 380 }}>
+          <Typography variant="h4" sx={{ mb: 0.5 }}>Welcome back</Typography>
+          <Typography color="text.secondary" sx={{ mb: 4 }}>Sign in to your society account.</Typography>
           <form onSubmit={submit}>
-            <Stack spacing={2}>
+            <Stack spacing={2.25}>
               {error && <Alert severity="error">{error}</Alert>}
-              <TextField label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required autoFocus />
-              <TextField label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
-              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
+              <TextField size="medium" label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required autoFocus />
+              <TextField size="medium" label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+              <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ py: 1.4 }}>{busy ? 'Signing in…' : 'Sign in'}</Button>
             </Stack>
           </form>
-        </CardContent>
-      </Card>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 4 }}>
+            Residents: your society office creates your login. Forgot your password? Ask the secretary to reset it.
+          </Typography>
+        </Box>
+      </Box>
     </Box>
   );
 }

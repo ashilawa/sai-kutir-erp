@@ -62,13 +62,14 @@ public class AuthController {
     public Map<String, Object> selectSociety(@Valid @RequestBody SelectSocietyRequest req) {
         AuthUser me = CurrentUser.get();
         var row = jdbc.sql("""
-                select s.id, s.name, su.role from society_users su join societies s on s.id = su.society_id
+                select s.id, s.name, s.brand_color, s.society_type, su.role from society_users su join societies s on s.id = su.society_id
                 where su.user_id = :u and su.society_id = :s and su.is_active and s.status = 'ACTIVE'
                 """).param("u", me.userId()).param("s", req.societyId()).query().listOfRows().stream().findFirst();
         if (row.isEmpty()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No access to this society");
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("token", jwt.issue(me.userId(), me.platformAdmin(), req.societyId()));
-        out.put("society", Map.of("id", row.get().get("id"), "name", row.get().get("name")));
+        out.put("society", Map.of("id", row.get().get("id"), "name", row.get().get("name"),
+                "brandColor", row.get().get("brand_color"), "societyType", row.get().get("society_type")));
         out.put("role", row.get().get("role"));
         return out;
     }
@@ -104,7 +105,7 @@ public class AuthController {
 
     private List<Map<String, Object>> societiesOf(long userId) {
         return jdbc.sql("""
-                select s.id, s.name, su.role from society_users su join societies s on s.id = su.society_id
+                select s.id, s.name, s.brand_color, s.society_type, su.role from society_users su join societies s on s.id = su.society_id
                 where su.user_id = :u and su.is_active and s.status = 'ACTIVE' order by s.name
                 """).param("u", userId).query().listOfRows();
     }

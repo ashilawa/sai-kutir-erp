@@ -46,6 +46,7 @@ public class MemberPortalController {
         out.put("societyName", jdbc.sql("select name from societies where id = :sid").param("sid", sid).query(String.class).single());
         out.put("properties", jdbc.sql("""
                 select p.id, coalesce(p.wing || '-', '') || p.unit_no as unit, p.property_type, p.area_sqft,
+                       (select name from unit_types ut where ut.society_id = p.society_id and ut.code = p.property_type) as unit_type_name,
                        coalesce(b.balance, 0) as balance,
                        (select count(*) from bills bl where bl.society_id = p.society_id and bl.property_id = p.id and bl.status in ('OPEN','PARTIAL')) as open_bills,
                        (select min(bl.due_date) from bills bl where bl.society_id = p.society_id and bl.property_id = p.id and bl.status in ('OPEN','PARTIAL')) as next_due
@@ -75,6 +76,12 @@ public class MemberPortalController {
     public List<Map<String, Object>> ledger(@PathVariable long id) {
         assertMine(id);
         return com.saikutir.erp.admin.BillView.ledger(jdbc, TenantContext.require(), id);
+    }
+
+    @GetMapping("/properties/{id}/vehicles")
+    public List<Map<String, Object>> vehicles(@PathVariable long id) {
+        assertMine(id);
+        return com.saikutir.erp.admin.StructureController.vehiclesOf(jdbc, TenantContext.require(), id);
     }
 
     @GetMapping("/properties/{id}/payments")

@@ -47,7 +47,7 @@ export default function Members() {
         <TextField label="Email (needed for portal login)" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
         <TextField select label="Unit (optional)" value={f.propertyId} onChange={(e) => setF({ ...f, propertyId: e.target.value })}>
           <MenuItem value="">None</MenuItem>
-          {props.data?.map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.wing ? `${p.wing}-` : ''}{p.unit_no}</MenuItem>)}
+          {(props.data ?? []).map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.wing ? `${p.wing}-` : ''}{p.unit_no}</MenuItem>)}
         </TextField>
         <TextField select label="Relation" value={f.relation} onChange={(e) => setF({ ...f, relation: e.target.value })}>
           {['OWNER', 'CO_OWNER', 'TENANT', 'FAMILY'].map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>)}

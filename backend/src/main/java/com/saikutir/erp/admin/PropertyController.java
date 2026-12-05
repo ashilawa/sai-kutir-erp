@@ -35,14 +35,16 @@ public class PropertyController {
     @GetMapping
     public List<Map<String, Object>> list() {
         return jdbc.sql("""
-                select p.id, p.unit_no, p.wing, p.floor, p.property_type, p.area_sqft, p.occupancy, p.status,
-                       coalesce(b.balance, 0) as balance,
+                select p.id, p.unit_no, p.wing, p.floor, p.property_type, ut.name as unit_type_name, ut.category,
+                       p.area_sqft, p.occupancy, p.status, coalesce(b.balance, 0) as balance,
+                       (select count(*) from vehicles v where v.society_id = p.society_id and v.property_id = p.id and v.is_active) as vehicles,
                        (select string_agg(m.full_name, ', ' order by m.full_name)
                           from property_members pm
                           join members m on m.society_id = pm.society_id and m.id = pm.member_id
                          where pm.society_id = p.society_id and pm.property_id = p.id
                            and pm.relation in ('OWNER','CO_OWNER') and pm.to_date is null) as owners
                 from properties p
+                left join unit_types ut on ut.society_id = p.society_id and ut.code = p.property_type
                 left join v_property_balance b on b.society_id = p.society_id and b.property_id = p.id
                 where p.society_id = :sid
                 order by p.wing nulls first, length(p.unit_no), p.unit_no
@@ -51,7 +53,10 @@ public class PropertyController {
 
     @GetMapping("/{id}")
     public Map<String, Object> get(@PathVariable long id) {
-        return Rows.one(jdbc.sql("select * from properties where society_id = :sid and id = :id")
+        return Rows.one(jdbc.sql("""
+                select p.*, ut.name as unit_type_name, ut.category from properties p
+                left join unit_types ut on ut.society_id = p.society_id and ut.code = p.property_type
+                where p.society_id = :sid and p.id = :id""")
                 .param("sid", TenantContext.require()).param("id", id).query().listOfRows(), "Property");
     }
 
@@ -59,6 +64,7 @@ public class PropertyController {
     @Transactional
     public Map<String, Object> create(@Valid @RequestBody PropertyRequest r) {
         validate(r);
+        ensureWing(r.wing());
         long id = jdbc.sql("""
                 insert into properties (society_id, unit_no, wing, floor, property_type, area_sqft, occupancy)
                 values (:sid, :unit, :wing, :floor, :type, :area, :occ) returning id
@@ -74,6 +80,7 @@ public class PropertyController {
     @Transactional
     public Map<String, Object> update(@PathVariable long id, @Valid @RequestBody PropertyRequest r) {
         validate(r);
+        ensureWing(r.wing());
         int n = jdbc.sql("""
                 update properties set unit_no = :unit, wing = :wing, floor = :floor, property_type = :type,
                        area_sqft = :area, occupancy = :occ, status = coalesce(:status, status)
@@ -103,6 +110,11 @@ public class PropertyController {
             if (!header.contains(required)) throw Rows.bad("Missing column: " + required);
         }
         long sid = TenantContext.require();
+        Map<String, String> types = new HashMap<>();
+        for (var t : jdbc.sql("select code, name from unit_types where society_id = :sid and is_active").param("sid", sid).query().listOfRows()) {
+            types.put(((String) t.get("code")).toUpperCase(), (String) t.get("code"));
+            types.put(((String) t.get("name")).toUpperCase(), (String) t.get("code"));
+        }
         int properties = 0, members = 0;
         for (int i = 1; i < lines.length; i++) {
             if (lines[i].isBlank()) continue;
@@ -110,9 +122,10 @@ public class PropertyController {
             Map<String, String> row = new HashMap<>();
             for (int c = 0; c < header.size(); c++) row.put(header.get(c), c < cells.length ? cells[c].trim() : "");
             try {
-                String type = row.getOrDefault("type", "").toUpperCase();
+                String type = types.get(row.getOrDefault("type", "").trim().toUpperCase());
                 if (row.getOrDefault("unit_no", "").isEmpty()) throw new IllegalArgumentException("unit_no is empty");
-                if (!List.of("FLAT", "SHOP", "OFFICE", "HALL").contains(type)) throw new IllegalArgumentException("type must be FLAT, SHOP, OFFICE or HALL");
+                if (type == null) throw new IllegalArgumentException("type must be one of the society's unit types: " + String.join(", ", new TreeSet<>(types.values())));
+                ensureWing(row.get("wing"));
                 BigDecimal area = new BigDecimal(row.getOrDefault("area_sqft", "0").isEmpty() ? "0" : row.get("area_sqft"));
                 String floor = row.getOrDefault("floor", "");
                 long pid = jdbc.sql("""
@@ -141,9 +154,18 @@ public class PropertyController {
         return Map.of("properties", properties, "members", members);
     }
 
-    private static void validate(PropertyRequest r) {
-        if (!List.of("FLAT", "SHOP", "OFFICE", "HALL").contains(r.propertyType())) throw Rows.bad("Invalid property type");
+    private void validate(PropertyRequest r) {
+        boolean known = jdbc.sql("select exists(select 1 from unit_types where society_id = :sid and code = :c)")
+                .param("sid", TenantContext.require()).param("c", r.propertyType()).query(Boolean.class).single();
+        if (!known) throw Rows.bad("Unknown unit type " + r.propertyType());
         if (r.areaSqft().signum() < 0) throw Rows.bad("Area cannot be negative");
+    }
+
+    /** Wings typed on a unit are added to the society's wing list automatically. */
+    private void ensureWing(String wing) {
+        if (wing == null || wing.isBlank()) return;
+        jdbc.sql("insert into wings (society_id, name) values (:sid, :n) on conflict (society_id, name) do nothing")
+            .param("sid", TenantContext.require()).param("n", wing.trim()).update();
     }
 
     static String blankToNull(String s) { return s == null || s.isBlank() ? null : s.trim(); }

@@ -1,33 +1,39 @@
-import React from 'react';
+import React, { ReactNode, useMemo } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { CssBaseline, ThemeProvider, createTheme } from '@mui/material';
-import { AuthProvider } from './auth';
+import { CssBaseline, ThemeProvider } from '@mui/material';
+import { AuthProvider, useAuth } from './auth';
 import { ToastProvider } from './components/common';
+import { createAppTheme } from './theme';
 import App from './App';
 
-const theme = createTheme({
-  palette: { primary: { main: '#1b5e8a' }, secondary: { main: '#2e7d32' }, background: { default: '#f5f7fa' } },
-  shape: { borderRadius: 8 },
-  components: { MuiCard: { defaultProps: { variant: 'outlined' } } },
-});
-
 const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } } });
+
+/** Each society gets its own brand colour; the platform console uses the default. */
+function Themed({ children }: { children: ReactNode }) {
+  const { session } = useAuth();
+  const theme = useMemo(() => createAppTheme(session?.societyId ? session.brandColor : undefined), [session?.societyId, session?.brandColor]);
+  return (
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      {children}
+    </ThemeProvider>
+  );
+}
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider theme={theme}>
-        <CssBaseline />
-        <BrowserRouter>
-          <AuthProvider>
+      <BrowserRouter>
+        <AuthProvider>
+          <Themed>
             <ToastProvider>
               <App />
             </ToastProvider>
-          </AuthProvider>
-        </BrowserRouter>
-      </ThemeProvider>
+          </Themed>
+        </AuthProvider>
+      </BrowserRouter>
     </QueryClientProvider>
   </React.StrictMode>,
 );

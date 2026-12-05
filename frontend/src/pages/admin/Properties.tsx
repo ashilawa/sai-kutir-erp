@@ -1,13 +1,14 @@
-import { Button, Chip, MenuItem, TextField, Typography } from '@mui/material';
+import { Autocomplete, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChangeEvent, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, errMsg, money, Row } from '../../api';
 import { useAuth, WRITE_ROLES } from '../../auth';
-import { FormDialog, PageHeader, useToast } from '../../components/common';
+import { FormDialog, PageHeader, pretty, useToast } from '../../components/common';
+import { CATEGORY_COLOR } from '../../components/StructureEditors';
 import DataTable from '../../components/DataTable';
 
-const empty = { unitNo: '', wing: '', floor: '', propertyType: 'FLAT', areaSqft: '', occupancy: '' };
+const empty = { unitNo: '', wing: '', floor: '', propertyType: '', areaSqft: '', occupancy: '' };
 
 export default function Properties() {
   const nav = useNavigate();
@@ -21,6 +22,10 @@ export default function Properties() {
   const [q, setQ] = useState('');
 
   const { data } = useQuery({ queryKey: ['properties'], queryFn: () => api.get<Row[]>('/admin/properties').then((r) => r.data) });
+  const types = useQuery({ queryKey: ['unit-types', '/admin'], queryFn: () => api.get<Row[]>('/admin/unit-types').then((r) => r.data) });
+  const wings = useQuery({ queryKey: ['wings', '/admin'], queryFn: () => api.get<Row[]>('/admin/wings').then((r) => r.data) });
+  const [typeFilter, setTypeFilter] = useState('');
+  const [wingFilter, setWingFilter] = useState('');
 
   const create = useMutation({
     mutationFn: () => api.post('/admin/properties', {
@@ -39,8 +44,9 @@ export default function Properties() {
 
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return t ? data?.filter((r) => `${r.wing ?? ''}-${r.unit_no} ${r.owners ?? ''}`.toLowerCase().includes(t)) : data;
-  }, [data, q]);
+    return data?.filter((r) => (!t || `${r.wing ?? ''}-${r.unit_no} ${r.owners ?? ''}`.toLowerCase().includes(t))
+      && (!typeFilter || r.property_type === typeFilter) && (!wingFilter || (r.wing ?? '') === wingFilter));
+  }, [data, q, typeFilter, wingFilter]);
 
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -52,25 +58,39 @@ export default function Properties() {
     <>
       <PageHeader
         title="Units"
-        subtitle="Flats, shops, offices and halls"
+        subtitle={types.data ? types.data.filter((t) => t.is_active).map((t) => t.name).join(', ') : undefined}
         actions={canWrite ? (
           <>
             <input ref={fileRef} type="file" accept=".csv" hidden onChange={onFile} />
             <Button variant="outlined" onClick={() => fileRef.current?.click()} disabled={upload.isPending}>Import CSV</Button>
-            <Button variant="contained" onClick={() => setOpen(true)}>Add unit</Button>
+            <Button variant="contained" onClick={() => { setForm({ ...empty, propertyType: types.data?.find((t) => t.is_active)?.code ?? '' }); setOpen(true); }}>Add unit</Button>
           </>
         ) : undefined}
       />
-      <TextField size="small" placeholder="Search unit or owner" value={q} onChange={(e) => setQ(e.target.value)} sx={{ mb: 2, width: { xs: '100%', sm: 320 } }} />
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2 }}>
+        <TextField size="small" placeholder="Search unit or owner" value={q} onChange={(e) => setQ(e.target.value)} sx={{ width: { xs: '100%', sm: 300 } }} />
+        <TextField size="small" select label="Type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} sx={{ minWidth: 150 }}>
+          <MenuItem value="">All types</MenuItem>
+          {(types.data ?? []).map((t) => <MenuItem key={t.code} value={t.code}>{t.name}</MenuItem>)}
+        </TextField>
+        {(wings.data?.length ?? 0) > 0 && (
+          <TextField size="small" select label="Wing" value={wingFilter} onChange={(e) => setWingFilter(e.target.value)} sx={{ minWidth: 150 }}>
+            <MenuItem value="">All wings</MenuItem>
+            {(wings.data ?? []).map((w) => <MenuItem key={w.id} value={w.name}>{w.name}</MenuItem>)}
+          </TextField>
+        )}
+      </Stack>
       <DataTable
         rows={rows}
         onRowClick={(r) => nav(`/admin/properties/${r.id}`)}
-        empty="No units yet. Add one, or import a CSV (unit_no,wing,floor,type,area_sqft,owner_name,owner_phone,owner_email)."
+        empty="No units yet. Add one, or import a CSV (unit_no,wing,floor,type,area_sqft,owner_name,owner_phone,owner_email). Type can be a unit-type code or name.."
         columns={[
           { key: 'unit', label: 'Unit', render: (r) => <b>{r.wing ? `${r.wing}-` : ''}{r.unit_no}</b> },
-          { key: 'property_type', label: 'Type' },
+          { key: 'property_type', label: 'Type', render: (r) => <Chip size="small" variant="outlined" color={CATEGORY_COLOR[r.category] ?? 'default'} label={r.unit_type_name ?? r.property_type} /> },
+          { key: 'occupancy', label: 'Occupancy', render: (r) => (r.occupancy ? pretty(r.occupancy) : '—') },
           { key: 'area_sqft', label: 'Area (sq ft)', align: 'right' },
           { key: 'owners', label: 'Owner(s)' },
+          { key: 'vehicles', label: 'Vehicles', align: 'right', render: (r) => (Number(r.vehicles ?? 0) || '—') },
           { key: 'balance', label: 'Balance', align: 'right', render: (r) => (
             Number(r.balance) > 0 ? <Chip size="small" color="error" label={`Due ${money(r.balance)}`} />
               : Number(r.balance) < 0 ? <Chip size="small" color="success" label={`Advance ${money(-Number(r.balance))}`} />
@@ -79,10 +99,12 @@ export default function Properties() {
       />
       <FormDialog open={open} title="Add unit" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} busy={create.isPending}>
         <TextField label="Unit number" value={form.unitNo} onChange={(e) => setForm({ ...form, unitNo: e.target.value })} required />
-        <TextField label="Wing / building (optional)" value={form.wing} onChange={(e) => setForm({ ...form, wing: e.target.value })} />
+        <Autocomplete freeSolo options={(wings.data ?? []).map((w) => w.name as string)} value={form.wing}
+          onInputChange={(_, v) => setForm({ ...form, wing: v })}
+          renderInput={(params) => <TextField {...params} label="Wing / building (optional — new names are added)" />} />
         <TextField label="Floor" type="number" value={form.floor} onChange={(e) => setForm({ ...form, floor: e.target.value })} />
         <TextField select label="Type" value={form.propertyType} onChange={(e) => setForm({ ...form, propertyType: e.target.value })}>
-          {['FLAT', 'SHOP', 'OFFICE', 'HALL'].map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+          {(types.data ?? []).filter((t) => t.is_active).map((t) => <MenuItem key={t.code} value={t.code}>{t.name}</MenuItem>)}
         </TextField>
         <TextField label="Area (sq ft)" type="number" value={form.areaSqft} onChange={(e) => setForm({ ...form, areaSqft: e.target.value })} required />
         <TextField select label="Occupancy" value={form.occupancy} onChange={(e) => setForm({ ...form, occupancy: e.target.value })}>

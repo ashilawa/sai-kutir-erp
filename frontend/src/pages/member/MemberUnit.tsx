@@ -6,6 +6,7 @@ import { api, dateStr, errMsg, money, Row, today } from '../../api';
 import { FormDialog, PageHeader, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
 import { BillDocument } from '../admin/BillView';
+import VehiclesPanel from '../../components/VehiclesPanel';
 
 export default function MemberUnit() {
   const { id } = useParams();
@@ -60,8 +61,9 @@ export default function MemberUnit() {
       {pendingClaims.length > 0 && <Alert severity="info" sx={{ mb: 2 }}>{pendingClaims.length} payment{pendingClaims.length > 1 ? 's' : ''} waiting for the society office to verify.</Alert>}
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ mb: 2 }}>
-        <Tab label="Bills" /><Tab label="Statement" /><Tab label="Payments" />
+        <Tab label="Bills" /><Tab label="Statement" /><Tab label="Payments" /><Tab label="Vehicles" />
       </Tabs>
+      {tab === 3 && <VehiclesPanel propertyId={id!} canWrite={false} source="member" />}
       {tab === 0 && (
         <DataTable rows={bills.data} dense empty="No bills yet." onRowClick={(r) => setBillId(r.id)}
           columns={[

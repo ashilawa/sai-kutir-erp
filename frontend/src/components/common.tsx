@@ -1,12 +1,12 @@
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Snackbar, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Snackbar, Stack, Typography, alpha, useTheme } from '@mui/material';
 import { createContext, ReactNode, useCallback, useContext, useState } from 'react';
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
-    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 2 }}>
+    <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 3 }}>
       <Box>
-        <Typography variant="h5" fontWeight={600}>{title}</Typography>
-        {subtitle && <Typography variant="body2" color="text.secondary">{subtitle}</Typography>}
+        <Typography variant="h5">{title}</Typography>
+        {subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{subtitle}</Typography>}
       </Box>
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>{actions}</Stack>
     </Stack>
@@ -80,5 +80,59 @@ export function BarChart({ data, series }: { data: Record<string, any>[]; series
         ))}
       </Stack>
     </Box>
+  );
+}
+
+/** Dashboard tile: icon in a tinted square, big number, caption. */
+export function StatCard({ label, value, sub, icon, color, onClick }: {
+  label: string; value: ReactNode; sub?: string; icon?: ReactNode; color?: string; onClick?: () => void;
+}) {
+  const theme = useTheme();
+  const c = color ?? theme.palette.primary.main;
+  return (
+    <Card onClick={onClick} sx={{ cursor: onClick ? 'pointer' : 'default', transition: 'transform .15s, box-shadow .15s',
+      '&:hover': onClick ? { transform: 'translateY(-2px)', boxShadow: '0 8px 24px rgba(16,24,40,.08)' } : undefined }}>
+      <CardContent sx={{ display: 'flex', gap: 2, alignItems: 'flex-start' }}>
+        {icon && (
+          <Box sx={{ width: 44, height: 44, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: alpha(c, 0.12), color: c, flexShrink: 0 }}>{icon}</Box>
+        )}
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="body2" color="text.secondary" fontWeight={550}>{label}</Typography>
+          <Typography variant="h5" sx={{ mt: 0.25, color: color ? c : 'text.primary' }} noWrap>{value}</Typography>
+          {sub && <Typography variant="caption" color="text.secondary">{sub}</Typography>}
+        </Box>
+      </CardContent>
+    </Card>
+  );
+}
+
+const STATUS_COLORS: Record<string, 'default' | 'success' | 'warning' | 'error' | 'info' | 'primary'> = {
+  PAID: 'success', ACTIVE: 'success', PUBLISHED: 'success', RESOLVED: 'success', CLOSED: 'default', GENERATED: 'success',
+  PARTIAL: 'warning', IN_PROGRESS: 'info', ON_HOLD: 'warning', PENDING: 'warning', DRAFT: 'default',
+  OPEN: 'primary', SUSPENDED: 'warning', REJECTED: 'error', CANCELLED: 'error', ARCHIVED: 'default',
+  URGENT: 'error', HIGH: 'warning', MEDIUM: 'info', LOW: 'default',
+};
+
+export const pretty = (s?: string) => (s ? (s.charAt(0) + s.slice(1).toLowerCase()).replace(/_/g, ' ') : '');
+
+export function StatusChip({ status, label }: { status: string; label?: string }) {
+  return <Chip size="small" label={label ?? pretty(status)} color={STATUS_COLORS[status] ?? 'default'} variant={STATUS_COLORS[status] ? 'filled' : 'outlined'} />;
+}
+
+/** Card with a title row, used to group settings and detail sections. */
+export function Section({ title, subtitle, actions, children }: { title: string; subtitle?: string; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <Card sx={{ mb: 2.5 }}>
+      <CardContent sx={{ p: { xs: 2, md: 3 } }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 2 }}>
+          <Box>
+            <Typography variant="h6">{title}</Typography>
+            {subtitle && <Typography variant="body2" color="text.secondary">{subtitle}</Typography>}
+          </Box>
+          {actions && <Stack direction="row" spacing={1}>{actions}</Stack>}
+        </Stack>
+        {children}
+      </CardContent>
+    </Card>
   );
 }

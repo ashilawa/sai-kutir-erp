@@ -9,6 +9,8 @@ export interface Session {
   societies: SocietyRef[];
   societyId?: number;
   societyName?: string;
+  societyType?: string;
+  brandColor?: string;
   role?: string;
 }
 

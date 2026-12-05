@@ -32,7 +32,7 @@ export default function ReceiptDialog({ open, onClose, fixedPropertyId }: { open
     <FormDialog open={open} title="Record receipt" onClose={onClose} onSubmit={() => save.mutate()} busy={save.isPending} submitLabel="Record">
       {!fixedPropertyId && (
         <TextField select label="Unit" value={f.propertyId} onChange={(e) => setF({ ...f, propertyId: e.target.value })} required>
-          {props.data?.map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.wing ? `${p.wing}-` : ''}{p.unit_no} — {p.owners ?? 'no owner'}</MenuItem>)}
+          {(props.data ?? []).map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.wing ? `${p.wing}-` : ''}{p.unit_no} — {p.owners ?? 'no owner'}</MenuItem>)}
         </TextField>
       )}
       <TextField label="Amount (₹)" type="number" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required />
@@ -45,7 +45,7 @@ export default function ReceiptDialog({ open, onClose, fixedPropertyId }: { open
           <TextField label="UTR / cheque / reference no" value={f.referenceNo} onChange={(e) => setF({ ...f, referenceNo: e.target.value })} />
           <TextField select label="Bank account" value={f.bankAccountId} onChange={(e) => setF({ ...f, bankAccountId: e.target.value })} helperText="Leave blank for the default account">
             <MenuItem value="">Default account</MenuItem>
-            {banks.data?.map((b) => <MenuItem key={b.id} value={String(b.id)}>{b.display_name}</MenuItem>)}
+            {(banks.data ?? []).map((b) => <MenuItem key={b.id} value={String(b.id)}>{b.display_name}</MenuItem>)}
           </TextField>
         </>
       )}

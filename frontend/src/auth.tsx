@@ -6,6 +6,7 @@ interface AuthCtx {
   login: (email: string, password: string) => Promise<Session>;
   selectSociety: (societyId: number) => Promise<Session>;
   enterPlatform: () => void;
+  patchSociety: (p: Partial<Pick<Session, 'brandColor' | 'societyName' | 'societyType'>>) => void;
   logout: () => void;
 }
 
@@ -31,19 +32,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const selectSociety = useCallback(async (societyId: number) => {
     const { data } = await api.post('/auth/select-society', { societyId });
     const base = loadSession()!;
-    const s: Session = { ...base, token: data.token, societyId: data.society.id, societyName: data.society.name, role: data.role };
+    const s: Session = {
+      ...base, token: data.token, societyId: data.society.id, societyName: data.society.name, role: data.role,
+      brandColor: data.society.brandColor, societyType: data.society.societyType,
+    };
     update(s);
     return s;
   }, [update]);
 
   const enterPlatform = useCallback(() => {
     const base = loadSession();
-    if (base) update({ ...base, societyId: undefined, societyName: undefined, role: undefined });
+    if (base) update({ ...base, societyId: undefined, societyName: undefined, role: undefined, brandColor: undefined });
+  }, [update]);
+
+  /** Applies a new brand colour / name immediately after the committee changes it in Settings. */
+  const patchSociety = useCallback((p: Partial<Pick<Session, 'brandColor' | 'societyName' | 'societyType'>>) => {
+    const base = loadSession();
+    if (base) update({ ...base, ...p });
   }, [update]);
 
   const logout = useCallback(() => update(null), [update]);
 
-  const value = useMemo(() => ({ session, login, selectSociety, enterPlatform, logout }), [session, login, selectSociety, enterPlatform, logout]);
+  const value = useMemo(() => ({ session, login, selectSociety, enterPlatform, patchSociety, logout }),
+    [session, login, selectSociety, enterPlatform, patchSociety, logout]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

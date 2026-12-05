@@ -84,11 +84,11 @@ export default function Expenses() {
 
       <FormDialog open={open} title="Add expense" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} busy={create.isPending}>
         <TextField select label="Category" value={f.expenseAccountId} onChange={(e) => setF({ ...f, expenseAccountId: e.target.value })} required>
-          {accounts.data?.map((a) => <MenuItem key={a.id} value={String(a.id)}>{a.name}</MenuItem>)}
+          {(accounts.data ?? []).map((a) => <MenuItem key={a.id} value={String(a.id)}>{a.name}</MenuItem>)}
         </TextField>
         <TextField select label="Vendor (optional)" value={f.vendorId} onChange={(e) => setF({ ...f, vendorId: e.target.value })}>
           <MenuItem value="">None</MenuItem>
-          {vendors.data?.map((x) => <MenuItem key={x.id} value={String(x.id)}>{x.name}</MenuItem>)}
+          {(vendors.data ?? []).map((x) => <MenuItem key={x.id} value={String(x.id)}>{x.name}</MenuItem>)}
         </TextField>
         <TextField label="Description" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} required />
         <TextField label="Invoice / bill no" value={f.invoiceNo} onChange={(e) => setF({ ...f, invoiceNo: e.target.value })} />
@@ -113,7 +113,7 @@ export default function Expenses() {
             <TextField label="Reference / cheque no" value={p.reference} onChange={(e) => setP({ ...p, reference: e.target.value })} />
             <TextField select label="Bank account" value={p.bankAccountId} onChange={(e) => setP({ ...p, bankAccountId: e.target.value })}>
               <MenuItem value="">Default account</MenuItem>
-              {banks.data?.map((b) => <MenuItem key={b.id} value={String(b.id)}>{b.display_name}</MenuItem>)}
+              {(banks.data ?? []).map((b) => <MenuItem key={b.id} value={String(b.id)}>{b.display_name}</MenuItem>)}
             </TextField>
           </>
         )}

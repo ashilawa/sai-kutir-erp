@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.saikutir.erp.common.AuditService;
 import com.saikutir.erp.common.Rows;
+import com.saikutir.erp.common.SocietyConfigService;
 import com.saikutir.erp.security.CurrentUser;
 import com.saikutir.erp.security.TenantContext;
 import jakarta.validation.Valid;
@@ -24,7 +25,14 @@ import java.util.*;
 public class BillingController {
 
     record ChargeHeadRequest(@NotBlank String code, @NotBlank String name, String calcType, @NotNull Long incomeAccountId,
-                             Boolean gstApplicable, BigDecimal gstRate, String hsnSac, Boolean recurring, Boolean active) {}
+                             Boolean gstApplicable, BigDecimal gstRate, String hsnSac, Boolean recurring, Boolean active,
+                             String rateBasis, Long baseHeadId, String occupancy, Boolean gstAlways, String description,
+                             Integer sortOrder) {}
+    record SlabRequest(@NotBlank String vehicleType, @NotNull Integer slotNo, @NotNull BigDecimal rate) {}
+    record PreviewRequest(@NotNull Long propertyId, String frequency, LocalDate periodStart, LocalDate billDate) {}
+    record TemplateRequest(@NotBlank String template) {}
+
+    static final List<String> CALC_TYPES = List.of("FIXED", "PER_SQFT", "PERCENT_OF_HEAD", "PARKING", "INTEREST", "MANUAL");
     record RateRequest(String propertyType, Long propertyId, @NotNull BigDecimal rate, LocalDate effectiveFrom) {}
     record CycleRequest(@NotBlank String name, @NotBlank String frequency, @NotNull LocalDate periodStart,
                         @NotNull LocalDate periodEnd, @NotNull LocalDate billDate, @NotNull LocalDate dueDate) {}
@@ -35,19 +43,25 @@ public class BillingController {
     private final JdbcClient jdbc;
     private final ObjectMapper mapper;
     private final AuditService audit;
+    private final SocietyConfigService config;
 
-    public BillingController(JdbcClient jdbc, ObjectMapper mapper, AuditService audit) {
+    public BillingController(JdbcClient jdbc, ObjectMapper mapper, AuditService audit, SocietyConfigService config) {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.audit = audit;
+        this.config = config;
     }
 
     // ------------------------------------------------------------ charge heads & rates
     @GetMapping("/charge-heads")
     public List<Map<String, Object>> chargeHeads() {
         return jdbc.sql("""
-                select ch.*, a.name as income_account_name from charge_heads ch
+                select ch.*, a.name as income_account_name, b.name as base_head_name,
+                       (select count(*) from charge_rates cr where cr.society_id = ch.society_id and cr.charge_head_id = ch.id) as rate_count,
+                       (select count(*) from parking_slabs ps where ps.society_id = ch.society_id and ps.charge_head_id = ch.id) as slab_count
+                from charge_heads ch
                 join accounts a on a.society_id = ch.society_id and a.id = ch.income_account_id
+                left join charge_heads b on b.society_id = ch.society_id and b.id = ch.base_head_id
                 where ch.society_id = :sid order by ch.sort_order, ch.name
                 """).param("sid", TenantContext.require()).query().listOfRows();
     }
@@ -55,16 +69,23 @@ public class BillingController {
     @PostMapping("/charge-heads")
     @Transactional
     public Map<String, Object> createHead(@Valid @RequestBody ChargeHeadRequest r) {
-        String calc = r.calcType() == null ? "FIXED" : r.calcType();
-        if (!List.of("FIXED", "PER_SQFT").contains(calc)) throw Rows.bad("calcType must be FIXED or PER_SQFT");
+        validate(r);
+        long sid = TenantContext.require();
+        int order = r.sortOrder() != null ? r.sortOrder()
+                : jdbc.sql("select coalesce(max(sort_order), 0) + 1 from charge_heads where society_id = :sid and calc_type <> 'INTEREST'")
+                      .param("sid", sid).query(Integer.class).single();
         long id = jdbc.sql("""
-                insert into charge_heads (society_id, code, name, calc_type, income_account_id, gst_applicable, gst_rate, hsn_sac, is_recurring)
-                values (:sid, :code, :name, :calc, :acc, :gst, :rate, :hsn, :rec) returning id
+                insert into charge_heads (society_id, code, name, calc_type, income_account_id, gst_applicable, gst_rate, hsn_sac,
+                                          is_recurring, rate_basis, base_head_id, occupancy, gst_always, description, sort_order)
+                values (:sid, :code, :name, :calc, :acc, :gst, :rate, :hsn, :rec, :basis, :base, :occ, :always, :descr, :ord) returning id
                 """)
-            .param("sid", TenantContext.require()).param("code", r.code().trim().toUpperCase()).param("name", r.name().trim())
-            .param("calc", calc).param("acc", r.incomeAccountId()).param("gst", Boolean.TRUE.equals(r.gstApplicable()))
+            .param("sid", sid).param("code", SocietyConfigService.codeFor(r.code())).param("name", r.name().trim())
+            .param("calc", calc(r)).param("acc", r.incomeAccountId()).param("gst", Boolean.TRUE.equals(r.gstApplicable()))
             .param("rate", r.gstRate() == null ? BigDecimal.ZERO : r.gstRate()).param("hsn", PropertyController.blankToNull(r.hsnSac()))
-            .param("rec", r.recurring() == null || r.recurring()).query(Long.class).single();
+            .param("rec", recurring(r)).param("basis", basis(r)).param("base", r.baseHeadId())
+            .param("occ", PropertyController.blankToNull(r.occupancy())).param("always", Boolean.TRUE.equals(r.gstAlways()))
+            .param("descr", PropertyController.blankToNull(r.description())).param("ord", order)
+            .query(Long.class).single();
         audit.log("CHARGE_HEAD_CREATED", "charge_head", id, Map.of("code", r.code()));
         return Map.of("id", id);
     }
@@ -72,19 +93,111 @@ public class BillingController {
     @PutMapping("/charge-heads/{id}")
     @Transactional
     public Map<String, Object> updateHead(@PathVariable long id, @Valid @RequestBody ChargeHeadRequest r) {
+        validate(r);
+        if (r.baseHeadId() != null && r.baseHeadId() == id) throw Rows.bad("A charge cannot be a percentage of itself");
         int n = jdbc.sql("""
                 update charge_heads set name = :name, calc_type = :calc, income_account_id = :acc, gst_applicable = :gst,
-                       gst_rate = :rate, hsn_sac = :hsn, is_recurring = :rec, is_active = coalesce(:active, is_active)
+                       gst_rate = :rate, hsn_sac = :hsn, is_recurring = :rec, is_active = coalesce(:active, is_active),
+                       rate_basis = :basis, base_head_id = :base, occupancy = :occ, gst_always = :always,
+                       description = :descr, sort_order = coalesce(:ord, sort_order)
                 where society_id = :sid and id = :id
                 """)
             .param("sid", TenantContext.require()).param("id", id).param("name", r.name().trim())
-            .param("calc", r.calcType() == null ? "FIXED" : r.calcType()).param("acc", r.incomeAccountId())
+            .param("calc", calc(r)).param("acc", r.incomeAccountId())
             .param("gst", Boolean.TRUE.equals(r.gstApplicable())).param("rate", r.gstRate() == null ? BigDecimal.ZERO : r.gstRate())
-            .param("hsn", PropertyController.blankToNull(r.hsnSac())).param("rec", r.recurring() == null || r.recurring())
-            .param("active", r.active()).update();
+            .param("hsn", PropertyController.blankToNull(r.hsnSac())).param("rec", recurring(r))
+            .param("active", r.active()).param("basis", basis(r)).param("base", r.baseHeadId())
+            .param("occ", PropertyController.blankToNull(r.occupancy())).param("always", Boolean.TRUE.equals(r.gstAlways()))
+            .param("descr", PropertyController.blankToNull(r.description())).param("ord", r.sortOrder())
+            .update();
         if (n == 0) throw Rows.bad("Charge head not found");
         audit.log("CHARGE_HEAD_UPDATED", "charge_head", id, Map.of("code", r.code()));
         return Map.of("id", id);
+    }
+
+    private static void validate(ChargeHeadRequest r) {
+        String c = calc(r);
+        if (!CALC_TYPES.contains(c)) throw Rows.bad("Unknown calculation type " + c);
+        if ("PERCENT_OF_HEAD".equals(c) && r.baseHeadId() == null) throw Rows.bad("Choose the charge this percentage is based on");
+        if (r.rateBasis() != null && !List.of("PER_MONTH", "PER_BILL").contains(r.rateBasis())) throw Rows.bad("Rate basis must be PER_MONTH or PER_BILL");
+        if (r.occupancy() != null && !r.occupancy().isBlank() && !List.of("OWNER_OCCUPIED", "TENANTED", "VACANT").contains(r.occupancy()))
+            throw Rows.bad("Invalid occupancy filter");
+    }
+    private static String calc(ChargeHeadRequest r) { return r.calcType() == null ? "FIXED" : r.calcType(); }
+    private static String basis(ChargeHeadRequest r) { return r.rateBasis() == null ? "PER_MONTH" : r.rateBasis(); }
+    private static boolean recurring(ChargeHeadRequest r) { return !"MANUAL".equals(calc(r)) && (r.recurring() == null || r.recurring()); }
+
+    // ------------------------------------------------------------ parking slabs
+    @GetMapping("/charge-heads/{id}/slabs")
+    public List<Map<String, Object>> slabs(@PathVariable long id) {
+        return jdbc.sql("select id, vehicle_type, slot_no, rate from parking_slabs where society_id = :sid and charge_head_id = :h order by vehicle_type, slot_no")
+                .param("sid", TenantContext.require()).param("h", id).query().listOfRows();
+    }
+
+    /** Replaces all slabs of a parking head in one go (1st / 2nd / 3rd+ vehicle rates per vehicle type). */
+    @PutMapping("/charge-heads/{id}/slabs")
+    @Transactional
+    public Map<String, Object> saveSlabs(@PathVariable long id, @RequestBody List<@Valid SlabRequest> slabs) {
+        long sid = TenantContext.require();
+        jdbc.sql("delete from parking_slabs where society_id = :sid and charge_head_id = :h").param("sid", sid).param("h", id).update();
+        for (SlabRequest s : slabs) {
+            if (!List.of("CAR", "TWO_WHEELER", "OTHER").contains(s.vehicleType())) throw Rows.bad("Invalid vehicle type");
+            if (s.rate().signum() < 0 || s.slotNo() < 1 || s.slotNo() > 10) throw Rows.bad("Invalid slab");
+            jdbc.sql("insert into parking_slabs (society_id, charge_head_id, vehicle_type, slot_no, rate) values (:sid, :h, :t, :n, :r)")
+                .param("sid", sid).param("h", id).param("t", s.vehicleType()).param("n", s.slotNo()).param("r", s.rate()).update();
+        }
+        audit.log("PARKING_SLABS_SAVED", "charge_head", id, Map.of("slabs", slabs.size()));
+        return Map.of("slabs", slabs.size());
+    }
+
+    // ------------------------------------------------------------ templates & preview
+    @GetMapping("/templates")
+    public List<Map<String, Object>> templates() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        SocietyConfigService.TEMPLATES.forEach((k, v) -> out.add(Map.of("code", k, "description", v)));
+        return out;
+    }
+
+    @PostMapping("/templates/apply")
+    @PreAuthorize("hasAnyRole('CHAIRMAN','SECRETARY','TREASURER')")
+    @Transactional
+    public Map<String, Object> applyTemplate(@Valid @RequestBody TemplateRequest r) {
+        int n = config.applyTemplate(TenantContext.require(), r.template());
+        audit.log("CHARGE_TEMPLATE_APPLIED", "charge_head", null, Map.of("template", r.template()));
+        return Map.of("heads", n);
+    }
+
+    /** Shows exactly what a unit's bill would contain, without saving anything. */
+    @PostMapping("/preview")
+    public Map<String, Object> preview(@Valid @RequestBody PreviewRequest r) throws JsonProcessingException {
+        long sid = TenantContext.require();
+        String freq = r.frequency() != null ? r.frequency()
+                : jdbc.sql("select billing_frequency from society_settings where society_id = :sid").param("sid", sid).query(String.class).single();
+        int months = "QUARTERLY".equals(freq) ? 3 : 1;
+        LocalDate start = r.periodStart() != null ? r.periodStart() : LocalDate.now().withDayOfMonth(1);
+        LocalDate billDate = r.billDate() != null ? r.billDate() : start;
+        String json = jdbc.sql("select cast(compute_bill_items(:sid, :p, :ps, :m, :bd) as text)")
+                .param("sid", sid).param("p", r.propertyId()).param("ps", start).param("m", months).param("bd", billDate)
+                .query(String.class).single();
+        List<Map<String, Object>> items = mapper.readValue(json, mapper.getTypeFactory().constructCollectionType(List.class, Map.class));
+        boolean whole = jdbc.sql("select round_to_rupee from society_settings where society_id = :sid").param("sid", sid).query(Boolean.class).single();
+        BigDecimal sub = BigDecimal.ZERO, gst = BigDecimal.ZERO;
+        for (Map<String, Object> it : items) {
+            BigDecimal amt = new BigDecimal(String.valueOf(it.get("amount")));
+            BigDecimal rate = new BigDecimal(String.valueOf(it.getOrDefault("gst_rate", 0)));
+            BigDecimal half = amt.multiply(rate).divide(new BigDecimal(200), whole ? 0 : 2, java.math.RoundingMode.HALF_UP);
+            it.put("cgst", half);
+            it.put("sgst", half);
+            sub = sub.add(amt);
+            gst = gst.add(half.multiply(new BigDecimal(2)));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("frequency", freq);
+        out.put("items", items);
+        out.put("subtotal", sub);
+        out.put("gst", gst);
+        out.put("total", sub.add(gst));
+        return out;
     }
 
     @GetMapping("/charge-heads/{id}/rates")
@@ -210,21 +323,49 @@ public class BillingController {
     static Map<String, Object> billDetail(JdbcClient jdbc, long sid, long id, Collection<Long> onlyPropertyIds) {
         Map<String, Object> bill = Rows.one(jdbc.sql("""
                 select b.*, b.total - b.paid_amount as balance, coalesce(p.wing || '-', '') || p.unit_no as unit, p.area_sqft,
-                       s.name as society_name, ss.gstin
+                       p.property_type, ut.name as unit_type_name, ut.category as unit_category, p.wing, p.unit_no,
+                       s.name as society_name, s.registration_no, s.address, s.city, s.state, s.pincode, s.email as society_email,
+                       s.phone as society_phone, ss.gstin, ss.pan, ss.sac_code, ss.bill_notes, s.brand_color, ss.upi_vpa,
+                       ss.gst_monthly_threshold, ss.interest_rate_pct, ss.gst_registered,
+                       c.period_start, c.period_end, c.name as cycle_name,
+                       (select string_agg(m.full_name, ' & ' order by pm.is_primary desc, m.full_name)
+                          from property_members pm join members m on m.society_id = pm.society_id and m.id = pm.member_id
+                         where pm.society_id = b.society_id and pm.property_id = b.property_id
+                           and pm.relation in ('OWNER','CO_OWNER') and pm.to_date is null) as owner_names
                 from bills b
                 join properties p on p.society_id = b.society_id and p.id = b.property_id
+                left join unit_types ut on ut.society_id = p.society_id and ut.code = p.property_type
+                left join billing_cycles c on c.society_id = b.society_id and c.id = b.billing_cycle_id
                 join societies s on s.id = b.society_id
                 join society_settings ss on ss.society_id = b.society_id
                 where b.society_id = :sid and b.id = :id
                 """).param("sid", sid).param("id", id).query().listOfRows(), "Bill");
-        if (onlyPropertyIds != null && !onlyPropertyIds.contains(((Number) bill.get("property_id")).longValue())) {
+        long propertyId = ((Number) bill.get("property_id")).longValue();
+        if (onlyPropertyIds != null && !onlyPropertyIds.contains(propertyId)) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "Not your bill");
         }
         bill = new LinkedHashMap<>(bill);
         bill.put("items", jdbc.sql("""
-                select description, quantity, rate, amount, gst_rate, cgst, sgst, hsn_sac
+                select description, quantity, rate, amount, gst_rate, cgst, sgst, hsn_sac, basis
                 from bill_items where society_id = :sid and bill_id = :id order by id
                 """).param("sid", sid).param("id", id).query().listOfRows());
+        // Balance brought forward: everything on the unit's ledger before this bill (positive = arrears, negative = advance).
+        Object entry = bill.get("journal_entry_id");
+        BigDecimal previous = jdbc.sql("""
+                select coalesce(sum(l.debit - l.credit), 0) from journal_lines l
+                join journal_entries e on e.society_id = l.society_id and e.id = l.entry_id
+                where l.society_id = :sid and l.property_id = :p
+                  and (e.entry_date < :d or (e.entry_date = :d and e.id < coalesce(cast(:e as bigint), 0)))
+                """).param("sid", sid).param("p", propertyId).param("d", bill.get("bill_date"))
+                .param("e", entry == null ? null : ((Number) entry).longValue()).query(BigDecimal.class).single();
+        bill.put("previous_balance", previous);
+        bill.put("total_payable", previous.add((BigDecimal) bill.get("total")));
+        bill.put("last_receipt", jdbc.sql("""
+                select receipt_no, payment_date, amount, mode, reference_no from payments
+                where society_id = :sid and property_id = :p and status <> 'CANCELLED' and payment_date <= :d
+                order by payment_date desc, id desc limit 1
+                """).param("sid", sid).param("p", propertyId).param("d", bill.get("bill_date")).query().listOfRows()
+                .stream().findFirst().orElse(null));
         return bill;
     }
 }

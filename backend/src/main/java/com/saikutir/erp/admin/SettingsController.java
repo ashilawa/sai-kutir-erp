@@ -22,7 +22,11 @@ import java.util.Map;
 public class SettingsController {
 
     record SettingsRequest(Boolean gstRegistered, String gstin, String stateCode, BigDecimal gstMonthlyThreshold,
-                           String billPrefix, String receiptPrefix, Integer dueDays, BigDecimal interestRatePct, String upiVpa) {}
+                           String billPrefix, String receiptPrefix, Integer dueDays, BigDecimal interestRatePct, String upiVpa,
+                           Integer graceDays, String pan, String sacCode, String billingFrequency, BigDecimal interestGstRate,
+                           String billNotes, Boolean emailNotices, String brandColor, Boolean roundToRupee) {}
+    record ProfileRequest(@NotBlank String name, String societyType, String registrationNo, String address, String city,
+                          String state, String pincode, String email, String phone) {}
     record UserRequest(@NotBlank @Email String email, @NotBlank String fullName, @NotBlank String role, String password) {}
 
     private final JdbcClient jdbc;
@@ -39,7 +43,7 @@ public class SettingsController {
     public Map<String, Object> settings() {
         long sid = TenantContext.require();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("society", jdbc.sql("select id, name, registration_no, address, city, state, pincode, email, phone from societies where id = :sid")
+        out.put("society", jdbc.sql("select id, name, society_type, brand_color, registration_no, address, city, state, pincode, email, phone from societies where id = :sid")
                 .param("sid", sid).query().singleRow());
         out.put("settings", jdbc.sql("select * from society_settings where society_id = :sid").param("sid", sid).query().singleRow());
         out.put("financialYears", jdbc.sql("select id, label, start_date, end_date, is_closed from financial_years where society_id = :sid order by start_date desc")
@@ -56,14 +60,39 @@ public class SettingsController {
                   gst_registered = coalesce(:gst, gst_registered), gstin = coalesce(:gstin, gstin), state_code = coalesce(:state, state_code),
                   gst_monthly_threshold = coalesce(:thr, gst_monthly_threshold), bill_prefix = coalesce(:bp, bill_prefix),
                   receipt_prefix = coalesce(:rp, receipt_prefix), due_days = coalesce(:due, due_days),
-                  interest_rate_pct = coalesce(:int, interest_rate_pct), upi_vpa = coalesce(:upi, upi_vpa)
+                  interest_rate_pct = coalesce(:int, interest_rate_pct), upi_vpa = coalesce(:upi, upi_vpa),
+                  grace_days = coalesce(:grace, grace_days), pan = coalesce(:pan, pan), sac_code = coalesce(:sac, sac_code),
+                  billing_frequency = coalesce(:freq, billing_frequency), interest_gst_rate = coalesce(:igst, interest_gst_rate),
+                  bill_notes = coalesce(:notes, bill_notes), email_notices = coalesce(:mail, email_notices),
+                  round_to_rupee = coalesce(:round, round_to_rupee)
                 where society_id = :sid
                 """)
+            .param("grace", r.graceDays()).param("pan", PropertyController.blankToNull(r.pan()))
+            .param("sac", PropertyController.blankToNull(r.sacCode())).param("freq", PropertyController.blankToNull(r.billingFrequency()))
+            .param("round", r.roundToRupee()).param("igst", r.interestGstRate()).param("notes", r.billNotes()).param("mail", r.emailNotices())
             .param("sid", TenantContext.require()).param("gst", r.gstRegistered()).param("gstin", PropertyController.blankToNull(r.gstin()))
             .param("state", PropertyController.blankToNull(r.stateCode())).param("thr", r.gstMonthlyThreshold())
             .param("bp", PropertyController.blankToNull(r.billPrefix())).param("rp", PropertyController.blankToNull(r.receiptPrefix()))
             .param("due", r.dueDays()).param("int", r.interestRatePct()).param("upi", PropertyController.blankToNull(r.upiVpa())).update();
+        if (r.brandColor() != null && r.brandColor().matches("^#[0-9a-fA-F]{6}$")) {
+            jdbc.sql("update societies set brand_color = :c where id = :sid").param("c", r.brandColor()).param("sid", TenantContext.require()).update();
+        }
         audit.log("SETTINGS_UPDATED", "society_settings", null, Map.of());
+        return Map.of("status", "ok");
+    }
+
+    @PutMapping("/settings/profile")
+    @PreAuthorize("hasAnyRole('CHAIRMAN','SECRETARY')")
+    @Transactional
+    public Map<String, Object> updateProfile(@Valid @RequestBody ProfileRequest r) {
+        jdbc.sql("""
+                update societies set name = :name, society_type = coalesce(:type, society_type), registration_no = :reg,
+                    address = :addr, city = :city, state = :state, pincode = :pin, email = :email, phone = :phone
+                where id = :sid
+                """).param("sid", TenantContext.require()).param("name", r.name().trim()).param("type", PropertyController.blankToNull(r.societyType()))
+            .param("reg", r.registrationNo()).param("addr", r.address()).param("city", r.city()).param("state", r.state())
+            .param("pin", r.pincode()).param("email", r.email()).param("phone", r.phone()).update();
+        audit.log("SOCIETY_PROFILE_UPDATED", "society", TenantContext.require(), Map.of());
         return Map.of("status", "ok");
     }
 

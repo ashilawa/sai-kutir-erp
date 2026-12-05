@@ -1,8 +1,8 @@
 {
-  "name": "Society ERP",
+  "name": "SocietyHub",
   "short_name": "Society",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#1b5e8a"
+  "theme_color": "#3949ab"
 }

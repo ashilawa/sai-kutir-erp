@@ -1,12 +1,16 @@
-import { Alert, Box, Button, Card, CardContent, Chip, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Chip, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, dateStr, money, Row } from '../../api';
 import { PageHeader } from '../../components/common';
+import { NoticeCard } from './MemberNotices';
 
 export default function MemberHome() {
   const nav = useNavigate();
   const { data } = useQuery({ queryKey: ['member-dashboard'], queryFn: () => api.get<Row>('/member/dashboard').then((r) => r.data) });
+  const notices = useQuery({ queryKey: ['member-notices'], queryFn: () => api.get<Row[]>('/member/notices').then((r) => r.data) });
+  const tickets = useQuery({ queryKey: ['tickets', 'mine'], queryFn: () => api.get<Row[]>('/member/tickets').then((r) => r.data) });
+  const openTickets = (tickets.data ?? []).filter((t) => ['OPEN', 'IN_PROGRESS', 'ON_HOLD'].includes(t.status)).length;
   if (!data) return <Typography>Loading…</Typography>;
   const props = data.properties as Row[];
   return (
@@ -20,7 +24,7 @@ export default function MemberHome() {
             <CardContent>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <Typography variant="h6" fontWeight={700}>Unit {p.unit}</Typography>
-                <Chip size="small" label={p.property_type} />
+                <Chip size="small" label={p.unit_type_name ?? p.property_type} />
               </Box>
               <Typography variant="h4" fontWeight={700} sx={{ my: 1, color: bal > 0 ? 'error.main' : 'success.main' }}>
                 {bal > 0 ? money(bal) : bal < 0 ? money(-bal) : money(0)}
@@ -37,6 +41,24 @@ export default function MemberHome() {
           </Card>
         );
       })}
+      <Card sx={{ mb: 3 }}>
+        <CardContent sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Box sx={{ flex: 1 }}>
+            <Typography fontWeight={700}>Something needs fixing?</Typography>
+            <Typography variant="body2" color="text.secondary">{openTickets > 0 ? `${openTickets} of your complaints are open.` : 'Raise a complaint and track it here.'}</Typography>
+          </Box>
+          <Button variant="outlined" onClick={() => nav('/member/tickets')}>Help desk</Button>
+        </CardContent>
+      </Card>
+      {(notices.data?.length ?? 0) > 0 && (
+        <>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+            <Typography variant="h6">Latest notices</Typography>
+            <Button size="small" onClick={() => nav('/member/notices')}>See all</Button>
+          </Stack>
+          <Stack spacing={1.5}>{notices.data!.slice(0, 3).map((n) => <NoticeCard key={n.id} n={n} compact />)}</Stack>
+        </>
+      )}
     </Box>
   );
 }
