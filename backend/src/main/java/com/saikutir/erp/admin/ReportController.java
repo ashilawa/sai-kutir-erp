@@ -23,7 +23,7 @@ public class ReportController {
         var fy = jdbc.sql("""
                 select id, label, start_date, end_date from financial_years where society_id = :sid
                 order by (current_date between start_date and end_date) desc, start_date desc limit 1
-                """).param("sid", sid).query().singleRowOptional();
+                """).param("sid", sid).query().listOfRows().stream().findFirst();
         Map<String, Object> out = new LinkedHashMap<>();
         if (fy.isEmpty()) return out;
         LocalDate from = LocalDate.parse(String.valueOf(fy.get().get("start_date")));

@@ -39,7 +39,7 @@ public class AuthController {
         var user = jdbc.sql("""
                 select id, full_name, email, password_hash, is_platform_admin, is_active
                 from users where lower(email) = lower(:email)
-                """).param("email", req.email().trim()).query().singleRowOptional();
+                """).param("email", req.email().trim()).query().listOfRows().stream().findFirst();
         // Same message for unknown user and wrong password: do not reveal which accounts exist.
         if (user.isEmpty() || !(Boolean) user.get().get("is_active")
                 || !encoder.matches(req.password(), (String) user.get().get("password_hash"))) {
@@ -64,7 +64,7 @@ public class AuthController {
         var row = jdbc.sql("""
                 select s.id, s.name, su.role from society_users su join societies s on s.id = su.society_id
                 where su.user_id = :u and su.society_id = :s and su.is_active and s.status = 'ACTIVE'
-                """).param("u", me.userId()).param("s", req.societyId()).query().singleRowOptional();
+                """).param("u", me.userId()).param("s", req.societyId()).query().listOfRows().stream().findFirst();
         if (row.isEmpty()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No access to this society");
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("token", jwt.issue(me.userId(), me.platformAdmin(), req.societyId()));
