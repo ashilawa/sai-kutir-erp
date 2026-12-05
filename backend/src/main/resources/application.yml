@@ -1,0 +1,44 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: society-erp
+  datasource:
+    # Runtime role: NOT a superuser and NOT the table owner, so Row-Level Security applies.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/society}
+    username: ${DB_APP_USER:society_app}
+    password: ${DB_APP_PASSWORD:app_dev_pw}
+  flyway:
+    # Migrations run as the schema owner.
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/society}
+    user: ${DB_OWNER_USER:society_owner}
+    password: ${DB_OWNER_PASSWORD:owner_dev_pw}
+    locations: classpath:db/migration
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 5MB
+  jackson:
+    default-property-inclusion: always
+
+app:
+  jwt:
+    # MUST be overridden in production (at least 32 characters).
+    secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me}
+    expiry-minutes: ${JWT_EXPIRY_MINUTES:480}
+  cors:
+    allowed-origins: ${CORS_ORIGINS:http://localhost:5173}
+  seed:
+    enabled: ${SEED_ENABLED:true}
+    platform-admin-email: ${PLATFORM_ADMIN_EMAIL:platform@erp.local}
+    platform-admin-password: ${PLATFORM_ADMIN_PASSWORD:ChangeMe@123}
+    demo-society: ${SEED_DEMO_SOCIETY:true}
+    demo-chairman-email: ${DEMO_CHAIRMAN_EMAIL:chairman@saikutir.local}
+    demo-chairman-password: ${DEMO_CHAIRMAN_PASSWORD:ChangeMe@123}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

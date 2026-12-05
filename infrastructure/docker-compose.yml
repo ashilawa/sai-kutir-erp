@@ -1,0 +1,37 @@
+# Local development stack: PostgreSQL 16 + pgAdmin.
+# Start:  docker compose up -d      Stop: docker compose down      Wipe data: docker compose down -v
+services:
+  postgres:
+    image: postgres:16
+    container_name: society-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: society
+      POSTGRES_USER: society_owner          # owns the schema; used only by Flyway migrations
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:-owner_dev_pw}
+      APP_DB_PASSWORD: ${DB_APP_PASSWORD:-app_dev_pw}   # runtime role "society_app" (subject to RLS)
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U society_owner -d society"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: society-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@local.dev
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin_dev_pw}
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+
+volumes:
+  pgdata:
