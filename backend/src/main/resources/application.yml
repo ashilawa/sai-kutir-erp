@@ -1,5 +1,10 @@
 server:
   port: 8080
+  # Behind a reverse proxy / load balancer set FORWARD_HEADERS=native so rate limits and audit see the real client IP.
+  forward-headers-strategy: ${FORWARD_HEADERS:none}
+  error:
+    include-message: never
+    include-stacktrace: never
 
 spring:
   application:
@@ -27,6 +32,22 @@ app:
     # Notices can optionally be emailed. Set SPRING_MAIL_HOST / SPRING_MAIL_PORT / SPRING_MAIL_USERNAME /
     # SPRING_MAIL_PASSWORD (e.g. Gmail SMTP with an app password, or Amazon SES) to switch it on.
     from: ${APP_MAIL_FROM:}
+  notify:
+    # Local development only: messages with no configured provider (SMTP / SMS) are printed to the server log so
+    # OTPs can be tested. The production check refuses to start with this on.
+    dev-log: ${NOTIFY_DEV_LOG:false}
+    poll-ms: ${NOTIFY_POLL_MS:5000}
+  sms:
+    # none | webhook. webhook = HTTPS POST {"to","message","sender"} with a bearer token (adapt to MSG91 / Twilio / Gupshup).
+    provider: ${SMS_PROVIDER:none}
+    webhook-url: ${SMS_WEBHOOK_URL:}
+    webhook-token: ${SMS_WEBHOOK_TOKEN:}
+    sender-id: ${SMS_SENDER_ID:}
+  otp:
+    # Key for hashing one-time codes. Defaults to the JWT secret; set separately in production.
+    secret: ${OTP_SECRET:${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me}}
+  # Set APP_PRODUCTION=true on real servers: startup then fails if any development default is still in use.
+  production: ${APP_PRODUCTION:false}
   jwt:
     # MUST be overridden in production (at least 32 characters).
     secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me}

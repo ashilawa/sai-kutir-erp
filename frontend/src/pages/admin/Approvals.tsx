@@ -2,7 +2,7 @@ import { Alert, Box, Button, Card, CardContent, Chip, MenuItem, Stack, Tab, Tabs
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, errMsg, Row } from '../../api';
-import { APPROVER_ROLES, hasRole, useAuth } from '../../auth';
+import { approvalMessage, useApprovalRules } from '../../components/approvalRules';
 import { FormDialog, PageHeader, StatusChip, useToast } from '../../components/common';
 import { when } from '../../components/TicketThread';
 
@@ -12,8 +12,8 @@ const REL: Record<string, string> = { OWNER: 'Owner', CO_OWNER: 'Co-owner', FAMI
 export default function Approvals() {
   const qc = useQueryClient();
   const toast = useToast();
-  const { session } = useAuth();
-  const canApprove = hasRole(session, APPROVER_ROLES);
+  const rules = useApprovalRules();
+  const canApprove = (r: Row) => rules.can(r.relation === 'FAMILY' ? 'ACCESS_FAMILY' : 'ACCESS_OWNER');
   const [status, setStatus] = useState('PENDING');
   const [approve, setApprove] = useState<Row | null>(null);
   const [form, setForm] = useState({ propertyId: '', relation: 'OWNER' });
@@ -27,7 +27,7 @@ export default function Approvals() {
 
   const doApprove = useMutation({
     mutationFn: () => api.post<Row>(`/admin/access-requests/${approve!.id}/approve`, { propertyId: form.propertyId ? Number(form.propertyId) : null, relation: form.relation }).then((r) => r.data),
-    onSuccess: (d) => { setApprove(null); refresh(); if (d.temporaryPassword) setCreds(d); else toast.ok('Approved — they can sign in now'); },
+    onSuccess: (d) => { setApprove(null); refresh(); if (d.temporaryPassword) setCreds(d); else toast.ok(approvalMessage(d, 'Approved — they can sign in now')); },
     onError: (e) => toast.fail(errMsg(e)),
   });
   const doReject = useMutation({
@@ -40,7 +40,7 @@ export default function Approvals() {
 
   return (
     <>
-      <PageHeader title="Approvals" subtitle="Owners who registered on the portal, and family members owners want to give access to" />
+      <PageHeader title="Approvals" subtitle="Residents who requested access on the portal, and family members owners want to give access to. Who can approve is set in Settings → Approval rules." />
       <Tabs value={status} onChange={(_, v) => setStatus(v)} sx={{ mb: 2 }}>
         <Tab value="PENDING" label="Waiting" /><Tab value="APPROVED" label="Approved" /><Tab value="REJECTED" label="Rejected" />
       </Tabs>
@@ -56,6 +56,9 @@ export default function Approvals() {
                     <Chip size="small" color={r.kind === 'FAMILY' ? 'secondary' : 'primary'} variant="outlined"
                       label={r.kind === 'FAMILY' ? `Family of ${r.requested_by_name ?? 'owner'}` : `${REL[r.relation]} sign-up`} />
                     {r.status !== 'PENDING' && <StatusChip status={r.status} />}
+                    {r.email_verified && <Chip size="small" color="success" variant="outlined" label="E-mail verified" />}
+                    {Number(r.other_societies) > 0 && <Chip size="small" variant="outlined" label={`Already in ${r.other_societies} other society`} />}
+                    {r.status === 'PENDING' && Number(r.approvals) > 0 && <Chip size="small" color="warning" label={`${r.approvals} approval(s) so far: ${r.approved_by_names}`} />}
                   </Stack>
                   <Typography variant="body2" color="text.secondary">
                     Unit <b>{r.unit ?? r.unit_text ?? '—'}</b>{!r.property_id && r.unit_text ? ' (no matching unit — pick one when approving)' : ''} · {r.phone} · {r.email}
@@ -66,7 +69,7 @@ export default function Approvals() {
                     {r.note ? ` · “${r.note}”` : ''}
                   </Typography>
                 </Box>
-                {canApprove && r.status === 'PENDING' && (
+                {canApprove(r) && r.status === 'PENDING' && (
                   <Stack direction="row" spacing={1}>
                     <Button color="error" onClick={() => setReject(r)}>Reject</Button>
                     <Button variant="contained" onClick={() => open(r)}>Approve</Button>

@@ -2,6 +2,7 @@ import { Button, Chip, MenuItem, Tab, Tabs, TextField } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, dateStr, errMsg, money, Row, today } from '../../api';
+import { approvalMessage } from '../../components/approvalRules';
 import { useAuth, WRITE_ROLES } from '../../auth';
 import { FormDialog, PageHeader, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
@@ -42,8 +43,8 @@ export default function Expenses() {
     onError: (e) => toast.fail(errMsg(e)),
   });
   const approve = useMutation({
-    mutationFn: (id: number) => api.post(`/admin/expenses/${id}/approve`),
-    onSuccess: () => { toast.ok('Approved and posted to the books'); refresh(); },
+    mutationFn: (id: number) => api.post(`/admin/expenses/${id}/approve`).then((r) => r.data),
+    onSuccess: (d) => { toast.ok(approvalMessage(d, 'Approved and posted to the books')); refresh(); },
     onError: (e) => toast.fail(errMsg(e)),
   });
   const pay = useMutation({

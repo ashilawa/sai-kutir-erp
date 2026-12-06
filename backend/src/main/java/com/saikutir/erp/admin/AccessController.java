@@ -38,18 +38,22 @@ public class AccessController {
     record RejectRequest(String note) {}
     record CommitteeRequest(@NotBlank String fullName, @NotBlank String email, String phone, @NotBlank String title, @NotBlank String role) {}
     record CommitteeUpdate(String title, String role, Integer order) {}
+    record PolicyRequest(java.util.List<String> approverRoles, Boolean makerChecker, Integer approvalsRequired, java.math.BigDecimal thresholdAmount) {}
 
     static final String MANAGE = "hasAnyRole('SUPER_ADMIN','ADMIN')";
-    static final String APPROVE = "hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY')";
+    /** Coarse gate only: the society's approval rules (ApprovalPolicyService) decide who may actually approve. */
+    static final String APPROVE = "hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER','ACCOUNTANT')";
 
     private final JdbcClient jdbc;
     private final Accounts accounts;
     private final AuditService audit;
+    private final ApprovalPolicyService policies;
 
-    public AccessController(JdbcClient jdbc, Accounts accounts, AuditService audit) {
+    public AccessController(JdbcClient jdbc, Accounts accounts, AuditService audit, ApprovalPolicyService policies) {
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.audit = audit;
+        this.policies = policies;
     }
 
     // ---------------------------------------------------------------- users & roles
@@ -193,6 +197,11 @@ public class AccessController {
     public List<Map<String, Object>> requests(@RequestParam(defaultValue = "PENDING") String status) {
         return jdbc.sql("""
                 select r.*, coalesce(p.wing || '-', '') || p.unit_no as unit, rb.full_name as requested_by_name, db.full_name as decided_by_name,
+                       (select count(*) from approval_votes v where v.society_id = r.society_id and v.entity_type = 'access_request' and v.entity_id = r.id) as approvals,
+                       (select string_agg(u.full_name, ', ') from approval_votes v join users u on u.id = v.user_id
+                         where v.society_id = r.society_id and v.entity_type = 'access_request' and v.entity_id = r.id) as approved_by_names,
+                       (select count(*) from society_users su2 where su2.society_id = r.society_id and su2.user_id = r.user_id and su2.is_active) > 0 as already_member,
+                       (select count(*) from society_users su3 where su3.user_id = r.user_id and su3.is_active and su3.society_id <> r.society_id) as other_societies,
                        (select string_agg(m.full_name, ' & ') from property_members pm join members m on m.society_id = pm.society_id and m.id = pm.member_id
                          where pm.society_id = r.society_id and pm.property_id = r.property_id and pm.to_date is null and pm.relation in ('OWNER','CO_OWNER')) as current_owners
                 from access_requests r
@@ -223,6 +232,16 @@ public class AccessController {
         if (propertyId == null) throw Rows.bad("Choose the unit this person belongs to");
         String relation = body != null && body.relation() != null ? body.relation() : (String) r.get("relation");
         if (!List.of("OWNER", "CO_OWNER", "FAMILY").contains(relation)) throw Rows.bad("Invalid relation");
+        // Society approval rules: approver roles, maker / checker and number of approvals.
+        Long maker = r.get("requested_by") != null ? ((Number) r.get("requested_by")).longValue()
+                : r.get("user_id") != null ? ((Number) r.get("user_id")).longValue() : null;
+        var outcome = policies.approve("FAMILY".equals(relation) ? "ACCESS_FAMILY" : "ACCESS_OWNER", "access_request", id, maker, null);
+        if (!outcome.finalised()) {
+            jdbc.sql("update access_requests set property_id = :p, relation = :rel where society_id = :sid and id = :id")
+                .param("p", propertyId).param("rel", relation).param("sid", sid).param("id", id).update();
+            audit.log("ACCESS_APPROVAL_RECORDED", "access_request", id, Map.of("approvals", outcome.approvals(), "required", outcome.required()));
+            return ApprovalPolicyService.partial(outcome);
+        }
 
         String name = (String) r.get("full_name"), email = (String) r.get("email"), phone = (String) r.get("phone");
         String temp = null;
@@ -254,6 +273,9 @@ public class AccessController {
     @PreAuthorize(APPROVE)
     @Transactional
     public Map<String, Object> reject(@PathVariable long id, @RequestBody(required = false) RejectRequest body) {
+        String rel = jdbc.sql("select relation from access_requests where society_id = :sid and id = :id")
+                .param("sid", TenantContext.require()).param("id", id).query(String.class).optional().orElse("OWNER");
+        policies.requireApprover("FAMILY".equals(rel) ? "ACCESS_FAMILY" : "ACCESS_OWNER");
         int n = jdbc.sql("""
                 update access_requests set status = 'REJECTED', note = :n, decided_by = :by, decided_at = now()
                 where society_id = :sid and id = :id and status = 'PENDING'
@@ -262,6 +284,32 @@ public class AccessController {
         if (n == 0) throw Rows.bad("This request was already handled");
         audit.log("ACCESS_REJECTED", "access_request", id, Map.of());
         return Map.of("status", "REJECTED");
+    }
+
+    // ---------------------------------------------------------------- approval rules
+    @GetMapping("/approval-policies")
+    public Map<String, Object> approvalPolicies() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("policies", policies.all());
+        out.put("approverRoles", ApprovalPolicyService.APPROVER_CAPABLE);
+        out.put("holders", jdbc.sql("select role, count(*) as n from society_users where society_id = :sid and is_active group by role")
+                .param("sid", TenantContext.require()).query().listOfRows());
+        return out;
+    }
+
+    @PutMapping("/approval-policies/{action}")
+    @PreAuthorize(MANAGE)
+    @Transactional
+    public ApprovalPolicyService.Policy saveApprovalPolicy(@PathVariable String action, @RequestBody PolicyRequest r) {
+        var p = policies.save(action, r.approverRoles(), Boolean.TRUE.equals(r.makerChecker()),
+                r.approvalsRequired() == null ? 1 : r.approvalsRequired(), r.thresholdAmount());
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("roles", p.approverRoles());
+        d.put("makerChecker", p.makerChecker());
+        d.put("required", p.approvalsRequired());
+        d.put("threshold", p.thresholdAmount());
+        audit.log("APPROVAL_POLICY_CHANGED", "approval_policy", null, Map.of("action", action, "policy", d));
+        return p;
     }
 
     // ---------------------------------------------------------------- helpers

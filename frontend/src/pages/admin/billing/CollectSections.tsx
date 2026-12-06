@@ -6,6 +6,7 @@ import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { api, dateStr, errMsg, money, Row, today } from '../../../api';
+import { approvalMessage } from '../../../components/approvalRules';
 import { FormDialog, useToast } from '../../../components/common';
 import DataTable from '../../../components/DataTable';
 import { DetailDrawer, DrawerSection, FilterChips, KV, MiniStat, SearchField, StatGrid, StatusPill, downloadCsv, sum } from '../../../components/ui';
@@ -184,7 +185,7 @@ export function SendEmails() {
     mutationFn: () => api.post<Row>('/admin/billing/bills/email', { billIds: picked.length ? picked : rows.map((b) => b.id) }).then((r) => r.data),
     onSuccess: (d) => {
       if (d.notConfigured) toast.fail('E-mail is not set up on the server (SMTP). Ask the administrator to configure mail.');
-      else { toast.ok(`Sent ${d.sent} · failed ${d.failed} · no e-mail on file ${d.noEmail}`); setPicked([]); refresh(); bills.refetch(); }
+      else { toast.ok(`Queued ${d.sent} bill(s)${d.sms ? ` · ${d.sms} SMS` : ''} · no contact on file ${d.noEmail}. Track delivery in Settings → Notifications.`); setPicked([]); refresh(); bills.refetch(); }
     },
     onError: (e) => toast.fail(errMsg(e)),
   });
@@ -228,7 +229,7 @@ export function Reminders() {
     mutationFn: () => api.post<Row>('/admin/billing/reminders', {
       minAmount: Number(f.minAmount || 1), overdueOnly: f.overdueOnly, message: f.message || null, propertyIds: f.units.length ? f.units.map((u) => u.id) : null,
     }).then((r) => r.data),
-    onSuccess: (d) => { toast.ok(`${d.reminded} unit(s) reminded${d.mailConfigured ? `, ${d.emailed} e-mailed` : ' (shown on member dashboard; e-mail not configured)'}`); setOpen(false); refresh(); log.refetch(); },
+    onSuccess: (d) => { toast.ok(`${d.reminded} unit(s) reminded${d.mailConfigured ? `, ${d.emailed} queued for e-mail` : ' (shown on member dashboard; e-mail not configured)'}`); setOpen(false); refresh(); log.refetch(); },
     onError: (e) => toast.fail(errMsg(e)),
   });
   const rows = log.data ?? [];
@@ -329,8 +330,8 @@ function useDecide() {
   const toast = useToast();
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: ({ id, ok }: { id: number; ok: boolean }) => api.post(`/admin/billing/adjustments/${id}/${ok ? 'approve' : 'reject'}`),
-    onSuccess: (_, v) => { toast.ok(v.ok ? 'Approved and posted' : 'Rejected'); refresh(); },
+    mutationFn: ({ id, ok }: { id: number; ok: boolean }) => api.post(`/admin/billing/adjustments/${id}/${ok ? 'approve' : 'reject'}`).then((r) => r.data),
+    onSuccess: (d, v) => { toast.ok(v.ok ? approvalMessage(d, 'Approved and posted') : 'Rejected'); refresh(); },
     onError: (e) => toast.fail(errMsg(e)),
   });
 }
@@ -360,13 +361,13 @@ function AdjustmentDrawer({ a, onClose, approver, decide }: { a: Row | null; onC
 export function Vouchers() {
   const toast = useToast();
   const refresh = useRefresh();
-  const { approver } = usePerms();
+  const { approver, canExpense } = usePerms();
   const q = useQuery({ queryKey: ['billing-vouchers'], queryFn: () => api.get<Row>('/admin/billing/vouchers').then((r) => r.data) });
   const decide = useDecide();
   const [sel, setSel] = useState<Row | null>(null);
   const approveExp = useMutation({
-    mutationFn: (id: number) => api.post(`/admin/expenses/${id}/approve`),
-    onSuccess: () => { toast.ok('Expense approved'); refresh(); q.refetch(); },
+    mutationFn: (id: number) => api.post(`/admin/expenses/${id}/approve`).then((r) => r.data),
+    onSuccess: (d) => { toast.ok(approvalMessage(d, 'Expense approved')); refresh(); q.refetch(); },
     onError: (e) => toast.fail(errMsg(e)),
   });
   const adj: Row[] = q.data?.adjustments ?? [];
@@ -401,7 +402,7 @@ export function Vouchers() {
             { key: 'description', label: 'Description', hide: 'sm' },
             { key: 'account_name', label: 'Head', hide: 'md' },
             { key: 'total', label: 'Amount', align: 'right', render: (e) => <b>{money(e.total)}</b> },
-            { key: 'act', label: '', align: 'right', render: (e) => (approver ? <Button size="small" variant="contained" disableElevation onClick={() => approveExp.mutate(e.id)}>Approve</Button> : null) },
+            { key: 'act', label: '', align: 'right', render: (e) => (canExpense ? <Button size="small" variant="contained" disableElevation onClick={() => approveExp.mutate(e.id)}>Approve{Number(e.approvals) > 0 ? ` (${e.approvals} so far)` : ''}</Button> : null) },
           ]} />
       </Panel>
       <AdjustmentDrawer a={sel} onClose={() => setSel(null)} approver={approver} decide={decide} />

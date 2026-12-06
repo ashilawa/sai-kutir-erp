@@ -4,6 +4,10 @@ import { api, clearSession, loadSession, saveSession, Session } from './api';
 interface AuthCtx {
   session: Session | null;
   login: (email: string, password: string) => Promise<Session>;
+  /** Signs in with a one-time code sent by e-mail or SMS. */
+  loginOtp: (login: string, channel: 'EMAIL' | 'SMS', code: string) => Promise<Session>;
+  /** Replaces the token after a password change (the server revokes all older tokens). */
+  replaceToken: (token: string) => void;
   selectSociety: (societyId: number) => Promise<Session>;
   enterPlatform: () => void;
   patchSociety: (p: Partial<Pick<Session, 'brandColor' | 'societyName' | 'societyType' | 'logoVersion'>>) => void;
@@ -21,11 +25,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(s);
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const { data } = await api.post('/auth/login', { email, password });
+  const adopt = useCallback((data: { token: string; user: Session['user']; societies: Session['societies']; requests: Session['requests'] }) => {
     const s: Session = { token: data.token, user: data.user, societies: data.societies, requests: data.requests };
     update(s);
     return s;
+  }, [update]);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const { data } = await api.post('/auth/login', { email, password });
+    return adopt(data);
+  }, [adopt]);
+
+  const loginOtp = useCallback(async (login: string, channel: 'EMAIL' | 'SMS', code: string) => {
+    const { data } = await api.post('/auth/otp/verify', { login, channel, code });
+    return adopt(data);
+  }, [adopt]);
+
+  const replaceToken = useCallback((token: string) => {
+    const base = loadSession();
+    if (base) update({ ...base, token });
   }, [update]);
 
   // Every switch asks the server again, which re-checks membership and issues a fresh token.
@@ -54,8 +72,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => update(null), [update]);
 
-  const value = useMemo(() => ({ session, login, selectSociety, enterPlatform, patchSociety, logout }),
-    [session, login, selectSociety, enterPlatform, patchSociety, logout]);
+  const value = useMemo(() => ({ session, login, loginOtp, replaceToken, selectSociety, enterPlatform, patchSociety, logout }),
+    [session, login, loginOtp, replaceToken, selectSociety, enterPlatform, patchSociety, logout]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

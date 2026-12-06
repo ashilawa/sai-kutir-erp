@@ -13,6 +13,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -38,8 +40,17 @@ public class SecurityConfig {
             .csrf(c -> c.disable())                       // stateless bearer-token API
             .cors(c -> {})
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            // JSON API: forbid framing, sniffing and referrer leaks; HSTS is sent on HTTPS responses.
+            .headers(h -> h
+                .contentSecurityPolicy(c -> c.policyDirectives("default-src 'none'; frame-ancestors 'none'; img-src 'self' data:"))
+                .frameOptions(f -> f.deny())
+                .referrerPolicy(r -> r.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
+                .httpStrictTransportSecurity(t -> t.includeSubDomains(true).maxAgeInSeconds(31_536_000))
+                .addHeaderWriter(new StaticHeadersWriter("Permissions-Policy", "camera=(), microphone=(), geolocation=()")))
             .authorizeHttpRequests(a -> a
-                .requestMatchers("/actuator/health", "/api/auth/login", "/api/auth/register", "/api/auth/register/**", "/api/public/**").permitAll()
+                .requestMatchers("/actuator/health", "/api/auth/login", "/api/auth/options", "/api/auth/otp/**",
+                                 "/api/auth/password/forgot", "/api/auth/password/reset",
+                                 "/api/auth/register", "/api/auth/register/**", "/api/public/**").permitAll()
                 .requestMatchers("/api/auth/**").authenticated()
                 .requestMatchers("/api/platform/**").hasRole("PLATFORM_ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/admin/**").hasAnyRole(READ_ROLES)

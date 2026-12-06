@@ -38,11 +38,18 @@ public class PlatformController {
 
     private static final String PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
 
+    record AccessSettings(Boolean loginPassword, Boolean loginEmailOtp, Boolean loginSmsOtp, Boolean selfRegistration, Boolean smsEnabled) {}
+
     private final JdbcClient jdbc;
     private final PasswordEncoder encoder;
     private final SocietyConfigService config;
+    private final com.saikutir.erp.notify.NotificationService notify;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
 
-    public PlatformController(JdbcClient jdbc, PasswordEncoder encoder, SocietyConfigService config) {
+    public PlatformController(JdbcClient jdbc, PasswordEncoder encoder, SocietyConfigService config,
+                              com.saikutir.erp.notify.NotificationService notify, org.springframework.transaction.support.TransactionTemplate tx) {
+        this.notify = notify;
+        this.tx = tx;
         this.jdbc = jdbc;
         this.encoder = encoder;
         this.config = config;
@@ -151,6 +158,7 @@ public class PlatformController {
     public Map<String, Object> society(@PathVariable long id) {
         Map<String, Object> s = Rows.one(jdbc.sql("""
                 select id, name, society_type, registration_no, address, city, state, pincode, email, phone, status, brand_color, created_at,
+                       login_password, login_email_otp, login_sms_otp, self_registration, sms_enabled,
                        case when logo_data is not null then extract(epoch from logo_updated_at)::bigint end as logo_version
                 from societies where id = :id""").param("id", id).query().listOfRows(), "Society");
         config.useSociety(id);
@@ -265,6 +273,49 @@ public class PlatformController {
         int n = jdbc.sql("update societies set status = :st where id = :id").param("st", req.status()).param("id", id).update();
         if (n == 0) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Society not found");
         return Map.of("id", id, "status", req.status());
+    }
+
+    /** Sign-in methods, online registration and SMS alerts for one society (platform-controlled). */
+    @PutMapping("/societies/{id}/access")
+    public Map<String, Object> setAccess(@PathVariable long id, @RequestBody AccessSettings r) {
+        Map<String, Object> cur = Rows.one(jdbc.sql("select login_password, login_email_otp, login_sms_otp, self_registration, sms_enabled from societies where id = :id")
+                .param("id", id).query().listOfRows(), "Society");
+        boolean pw = r.loginPassword() != null ? r.loginPassword() : (Boolean) cur.get("login_password");
+        boolean eo = r.loginEmailOtp() != null ? r.loginEmailOtp() : (Boolean) cur.get("login_email_otp");
+        boolean so = r.loginSmsOtp() != null ? r.loginSmsOtp() : (Boolean) cur.get("login_sms_otp");
+        if (!pw && !eo && !so) throw Rows.bad("Keep at least one sign-in method switched on");
+        if (eo && !notify.emailReady()) throw Rows.bad("E-mail OTP needs an e-mail server (SMTP) configured on the platform first");
+        if (so && !notify.smsReady()) throw Rows.bad("SMS OTP needs an SMS gateway configured on the platform first");
+        boolean sms = r.smsEnabled() != null ? r.smsEnabled() : (Boolean) cur.get("sms_enabled");
+        if (sms && !notify.smsReady()) throw Rows.bad("SMS alerts need an SMS gateway configured on the platform first");
+        boolean reg = r.selfRegistration() != null ? r.selfRegistration() : (Boolean) cur.get("self_registration");
+        jdbc.sql("""
+                update societies set login_password = :pw, login_email_otp = :eo, login_sms_otp = :so, self_registration = :reg, sms_enabled = :sms
+                where id = :id""").param("pw", pw).param("eo", eo).param("so", so).param("reg", reg).param("sms", sms).param("id", id).update();
+        jdbc.sql("""
+                insert into audit_logs (society_id, user_id, action, entity_type, entity_id, details)
+                values (null, :u, 'SOCIETY_ACCESS_SETTINGS', 'society', :id, cast(:d as jsonb))""")
+            .param("u", com.saikutir.erp.security.CurrentUser.id()).param("id", id)
+            .param("d", "{\"password\":" + pw + ",\"emailOtp\":" + eo + ",\"smsOtp\":" + so + ",\"selfRegistration\":" + reg + ",\"sms\":" + sms + "}").update();
+        return Map.of("loginPassword", pw, "loginEmailOtp", eo, "loginSmsOtp", so, "selfRegistration", reg, "smsEnabled", sms);
+    }
+
+    /** Platform-wide notification providers and 7-day delivery counts (all societies, no message content). */
+    @GetMapping("/notifications")
+    public Map<String, Object> notifications() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("emailReady", notify.emailReady());
+        out.put("smsReady", notify.smsReady());
+        out.put("smsProvider", notify.smsProvider());
+        out.put("devLog", notify.devLog());
+        out.put("counts", tx.execute(st -> {
+            jdbc.sql("select set_config('app.notify_worker', 'on', true)").query(String.class).single();
+            return jdbc.sql("""
+                    select coalesce(s.name, 'Platform (OTP / account)') as society, o.channel, o.status, count(*) as n
+                    from notification_outbox o left join societies s on s.id = o.society_id
+                    where o.created_at > now() - interval '7 days' group by 1, 2, 3 order by 1, 2, 3""").query().listOfRows();
+        }));
+        return out;
     }
 
     private static String blank(String s, String dflt) { return s == null || s.isBlank() ? dflt : s.trim(); }

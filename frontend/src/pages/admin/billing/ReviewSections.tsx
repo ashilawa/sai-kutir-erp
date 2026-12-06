@@ -125,7 +125,7 @@ function BillDrawer({ id, onClose, canCancel }: { id: number | null; onClose: ()
   });
   const email = useMutation({
     mutationFn: () => api.post<Row>('/admin/billing/bills/email', { billIds: [id] }).then((r) => r.data),
-    onSuccess: (d) => (d.notConfigured ? toast.fail('E-mail is not configured on the server') : d.sent ? toast.ok('Bill e-mailed') : toast.fail(d.noEmail ? 'No owner e-mail on file' : 'Sending failed')),
+    onSuccess: (d) => (d.notConfigured ? toast.fail('E-mail is not configured on the server') : d.sent ? toast.ok('Bill queued for e-mail — see Settings → Notifications') : toast.fail(d.noEmail ? 'No owner e-mail on file' : 'Sending failed')),
     onError: (e) => toast.fail(errMsg(e)),
   });
   const paidPct = b ? Math.min(100, (Number(b.paid_amount) / Math.max(1, Number(b.total))) * 100) : 0;

@@ -90,7 +90,7 @@ export default function SocietyDetail() {
       </Stack>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3 }} variant="scrollable">
-        <Tab label="Profile & billing" /><Tab label="Structure" /><Tab label="Charge heads" /><Tab label="Administrators" />
+        <Tab label="Profile & billing" /><Tab label="Structure" /><Tab label="Charge heads" /><Tab label="Administrators" /><Tab label="Sign-in & notifications" />
       </Tabs>
 
       {tab === 0 && (
@@ -169,6 +169,59 @@ export default function SocietyDetail() {
             { key: 'full_name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Mobile' },
             { key: 'role', label: 'Access', render: (x) => ROLE_LABEL[x.role] ?? pretty(x.role) }, { key: 'designation', label: 'Designation' },
           ]} />
+        </Section>
+      )}
+
+      {tab === 4 && <AccessSettings base={base} s={s} />}
+    </>
+  );
+}
+
+/** Platform control: which sign-in methods, online registration and SMS alerts this society may use. */
+function AccessSettings({ base, s }: { base: string; s: Row }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const prov = useQuery({ queryKey: ['platform-notify'], queryFn: () => api.get<Row>('/platform/notifications').then((r) => r.data) });
+  const [f, setF] = useState({ loginPassword: !!s.login_password, loginEmailOtp: !!s.login_email_otp, loginSmsOtp: !!s.login_sms_otp, selfRegistration: !!s.self_registration, smsEnabled: !!s.sms_enabled });
+  const save = useMutation({
+    mutationFn: () => api.put(`${base}/access`, f),
+    onSuccess: () => { toast.ok('Sign-in settings saved'); qc.invalidateQueries({ queryKey: ['platform-society'] }); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  const p = prov.data;
+  const box = (k: keyof typeof f, label: string, help: string, disabled = false) => (
+    <Box>
+      <FormControlLabel disabled={disabled} control={<Checkbox checked={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} />} label={<Typography fontWeight={600}>{label}</Typography>} />
+      <Typography variant="body2" color="text.secondary" sx={{ ml: 4, mt: -0.5 }}>{help}</Typography>
+    </Box>
+  );
+  return (
+    <>
+      <Section title="Platform providers" subtitle="Shared by every society. Configured on the server (SMTP and SMS gateway environment variables).">
+        {p && (
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            <Alert severity={p.emailReady ? 'success' : 'warning'} sx={{ flex: 1 }}>E-mail: {p.emailReady ? (p.devLog ? 'development log only' : 'SMTP ready') : 'not configured'}</Alert>
+            <Alert severity={p.smsReady ? 'success' : 'warning'} sx={{ flex: 1 }}>SMS: {p.smsReady ? p.smsProvider : 'no gateway configured'}</Alert>
+          </Stack>
+        )}
+      </Section>
+      <Section title="Sign-in methods" subtitle="Residents may use any method switched on in at least one of their societies. Keep at least one on.">
+        <Stack spacing={1.5}>
+          {box('loginPassword', 'E-mail / mobile + password (default)', 'The standard method. Platform administrators can always use a password.')}
+          {box('loginEmailOtp', 'One-time code by e-mail', 'A 6-digit code valid for 10 minutes, 5 tries, resend after 60 seconds.', !p?.emailReady && !f.loginEmailOtp)}
+          {box('loginSmsOtp', 'One-time code by SMS', 'Same rules, sent to the mobile number on the account. Each SMS costs money.', !p?.smsReady && !f.loginSmsOtp)}
+        </Stack>
+      </Section>
+      <Section title="Onboarding & alerts">
+        <Stack spacing={1.5}>
+          {box('selfRegistration', 'Residents may request access online', 'Shows this society on the public “Request access” page. The committee still approves every request.')}
+          {box('smsEnabled', 'SMS alerts for bills and reminders', 'In addition to e-mail. Uses DLT-registered templates.', !p?.smsReady && !f.smsEnabled)}
+        </Stack>
+        <Box sx={{ mt: 2 }}><Button variant="contained" onClick={() => save.mutate()} disabled={save.isPending}>Save</Button></Box>
+      </Section>
+      {p && p.counts?.length > 0 && (
+        <Section title="Deliveries in the last 7 days" subtitle="Counts only; message content stays inside each society.">
+          <DataTable dense rows={p.counts} columns={[{ key: 'society', label: 'Society' }, { key: 'channel', label: 'Channel' }, { key: 'status', label: 'Status' }, { key: 'n', label: 'Messages', align: 'right' }]} />
         </Section>
       )}
     </>

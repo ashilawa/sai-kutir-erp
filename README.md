@@ -122,17 +122,32 @@ First-run logins (created only when the tables are empty — **change these pass
 | Platform admin | `platform@erp.local` | `ChangeMe@123` |
 | Sai Kutir CHS Super admin (Chairman) | `chairman@saikutir.local` | `ChangeMe@123` |
 
-### Optional: emailing notices
+### Optional: e-mail, SMS and one-time-code sign-in
 
-Email is off unless a mail server is configured. Set these before starting the backend, then switch on
-**Settings → Notices & branding → Allow sending notices by email**:
+All e-mail and SMS (bills, reminders, notices, sign-in codes) goes through one shared outbox and is retried
+automatically; see **Settings → Notifications** for the delivery log. Nothing is sent until a provider is set:
 
 ```bash
+# E-mail (any SMTP: Amazon SES, SendGrid, Gmail app password …)
 export SPRING_MAIL_HOST=smtp.example.com SPRING_MAIL_PORT=587
 export SPRING_MAIL_USERNAME=... SPRING_MAIL_PASSWORD=...
 export SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH=true SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE=true
 export APP_MAIL_FROM="Society Office <office@example.com>"
+
+# SMS (optional): HTTPS POST {"to","message","sender"} with a bearer token
+export SMS_PROVIDER=webhook SMS_WEBHOOK_URL=https://... SMS_WEBHOOK_TOKEN=... SMS_SENDER_ID=...
+
+# Local development only: print messages to the backend log instead of sending them
+export NOTIFY_DEV_LOG=true
 ```
+
+Password sign-in is on by default. The platform admin switches on e-mail / SMS one-time codes, online
+registration and SMS alerts per society under **Platform → society → Sign-in & notifications**. Who may approve
+resident access, expenses and adjustments is set in **Settings → Approval rules**.
+
+For production also set `APP_PRODUCTION=true`, `JWT_SECRET`, `OTP_SECRET`, `CORS_ORIGINS` and
+`FORWARD_HEADERS=native` (behind a proxy); the app refuses to start with development defaults.
+See [docs/architecture.md](docs/architecture.md) and [docs/security-design.md](docs/security-design.md).
 
 pgAdmin: http://localhost:5050 (admin@local.dev / admin_dev_pw; add a server with host `postgres`, user `society_owner`).
 

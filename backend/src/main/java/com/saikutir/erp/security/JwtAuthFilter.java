@@ -59,10 +59,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         boolean platformAdmin = Boolean.TRUE.equals(claims.get("pa", Boolean.class));
         Number sid = claims.get("sid", Number.class);
 
-        // The user must still exist and be active.
-        boolean active = jdbc.sql("select is_active from users where id = :id")
-                .param("id", userId).query(Boolean.class).optional().orElse(false);
-        if (!active) return;
+        // The user must still exist and be active, and the token must not have been revoked
+        // (password change / reset / "sign out everywhere" bump users.token_version).
+        Number tv = claims.get("tv", Number.class);
+        boolean valid = jdbc.sql("select is_active and token_version = :tv from users where id = :id")
+                .param("id", userId).param("tv", tv == null ? 0 : tv.intValue()).query(Boolean.class).optional().orElse(false);
+        if (!valid) return;
 
         List<GrantedAuthority> authorities = new ArrayList<>();
         Long societyId = null;

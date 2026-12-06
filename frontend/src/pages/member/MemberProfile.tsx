@@ -5,12 +5,14 @@ import { useEffect, useState } from 'react';
 import { api, errMsg, dateStr, Row } from '../../api';
 import { FormDialog, PageHeader, Section, StatusChip, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
+import { useAuth } from '../../auth';
 
 const REL: Record<string, string> = { OWNER: 'Owner', CO_OWNER: 'Co-owner', FAMILY: 'Family member', TENANT: 'Tenant' };
 
 /** Resident's own details, their units, and family members they have given view access to. */
 export default function MemberProfile() {
   const qc = useQueryClient();
+  const { replaceToken, logout } = useAuth();
   const toast = useToast();
   const prof = useQuery({ queryKey: ['member-profile'], queryFn: () => api.get<Row>('/member/profile').then((r) => r.data) });
   const [me, setMe] = useState({ fullName: '', phone: '' });
@@ -22,7 +24,8 @@ export default function MemberProfile() {
   const save = useMutation({ mutationFn: () => api.put('/member/profile', me), onSuccess: () => { toast.ok('Profile saved'); refresh(); }, onError: (e) => toast.fail(errMsg(e)) });
   const changePw = useMutation({
     mutationFn: () => { if (pw.newPassword !== pw.confirm) throw new Error('New passwords do not match'); return api.post('/auth/change-password', { currentPassword: pw.currentPassword, newPassword: pw.newPassword }); },
-    onSuccess: () => { toast.ok('Password changed'); setPw({ currentPassword: '', newPassword: '', confirm: '' }); },
+    // The server signs out every other device and returns a fresh token for this one.
+    onSuccess: (r) => { replaceToken(r.data.token); toast.ok('Password changed. Other devices have been signed out.'); setPw({ currentPassword: '', newPassword: '', confirm: '' }); },
     onError: (e) => toast.fail(e instanceof Error && !('isAxiosError' in e) ? e.message : errMsg(e)),
   });
   const addFam = useMutation({
@@ -87,7 +90,10 @@ export default function MemberProfile() {
           <TextField type="password" label="New password (8+)" value={pw.newPassword} onChange={(e) => setPw({ ...pw, newPassword: e.target.value })} sx={{ flex: 1 }} />
           <TextField type="password" label="Confirm" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} sx={{ flex: 1 }} />
         </Stack>
-        <Box sx={{ mt: 2 }}><Button variant="outlined" onClick={() => changePw.mutate()} disabled={changePw.isPending || !pw.newPassword}>Change password</Button></Box>
+        <Stack direction="row" spacing={1.5} sx={{ mt: 2 }}>
+          <Button variant="outlined" onClick={() => changePw.mutate()} disabled={changePw.isPending || !pw.newPassword}>Change password</Button>
+          <Button color="inherit" onClick={() => api.post('/auth/logout-all').then(logout).catch((e) => toast.fail(errMsg(e)))}>Sign out on all devices</Button>
+        </Stack>
       </Section>
 
       {fam && (

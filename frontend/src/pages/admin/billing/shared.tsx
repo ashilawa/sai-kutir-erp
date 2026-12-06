@@ -3,10 +3,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReactNode } from 'react';
 import { api, Row } from '../../../api';
 import { COMMITTEE_ROLES, hasRole, useAuth, WRITE_ROLES, APPROVER_ROLES } from '../../../auth';
+import { useApprovalRules } from '../../../components/approvalRules';
 
 export function usePerms() {
   const { session } = useAuth();
-  return { canWrite: hasRole(session, WRITE_ROLES), committee: hasRole(session, COMMITTEE_ROLES), approver: hasRole(session, APPROVER_ROLES) };
+  const rules = useApprovalRules();
+  // approver = may decide bill adjustments; canExpense = may approve expense vouchers (per the society's approval rules).
+  return { canWrite: hasRole(session, WRITE_ROLES), committee: hasRole(session, COMMITTEE_ROLES), approver: rules.can('ADJUSTMENT'), canExpense: rules.can('EXPENSE') };
 }
 
 const KEYS = ['billing-summary', 'cycles', 'bills', 'properties', 'dashboard', 'ledger', 'payments', 'billing-outstanding', 'proforma', 'billing-adjustments',

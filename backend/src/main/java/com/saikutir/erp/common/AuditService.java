@@ -37,4 +37,16 @@ public class AuditService {
             .param("details", json)
             .update();
     }
+
+    /** Sign-in / OTP / password events: platform-level rows (no society), written before anyone is authenticated. */
+    public void logAuth(Long userId, String action, String ip, Map<String, Object> details) {
+        Map<String, Object> d = new java.util.LinkedHashMap<>(details == null ? Map.of() : details);
+        String json;
+        try { json = mapper.writeValueAsString(d); }
+        catch (JsonProcessingException e) { json = "{}"; }
+        jdbc.sql("""
+                insert into audit_logs (society_id, user_id, action, entity_type, entity_id, details, ip_address)
+                values (null, cast(:uid as bigint), :action, 'auth', cast(:uid as bigint), cast(:details as jsonb), :ip)
+                """).param("uid", userId).param("ip", ip).param("action", action).param("details", json).update();
+    }
 }

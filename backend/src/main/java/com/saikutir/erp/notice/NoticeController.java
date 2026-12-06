@@ -8,8 +8,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -105,14 +103,11 @@ public class NoticeController {
             } else {
                 List<String> to = recipients(sid, (String) n.get("audience"), (String) n.get("audience_value"));
                 String society = jdbc.sql("select name from societies where id = :sid").param("sid", sid).query(String.class).single();
-                jdbc.sql("update notices set email_status = 'QUEUED', email_summary = :s where society_id = :sid and id = :id")
-                    .param("s", "Sending to " + to.size() + " member email(s)").param("sid", sid).param("id", id).update();
                 String title = (String) n.get("title"), body = (String) n.get("body");
-                // Send only after this transaction commits, so a rollback never emails a notice that does not exist.
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override public void afterCommit() { mailer.send(sid, id, society, title, body, to); }
-                });
-                out.put("email", "Sending to " + to.size() + " member email(s)");
+                mailer.queue(id, society, title, body, to);
+                jdbc.sql("update notices set email_status = 'QUEUED', email_summary = :s where society_id = :sid and id = :id")
+                    .param("s", "Queued for " + to.size() + " member email(s)").param("sid", sid).param("id", id).update();
+                out.put("email", "Queued for " + to.size() + " member email(s)");
             }
         }
         return out;

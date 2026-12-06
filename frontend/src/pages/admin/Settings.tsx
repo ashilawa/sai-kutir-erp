@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { api, errMsg, money, Row } from '../../api';
 import { COMMITTEE_ROLES, WRITE_ROLES, hasRole, useAuth } from '../../auth';
 import UsersAccess from './UsersAccess';
+import Notifications from './Notifications';
+import ApprovalRulesEditor from '../../components/ApprovalRulesEditor';
 import { SocietyLogo, readImage } from '../../components/Brand';
 import { FormDialog, PageHeader, Section, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
@@ -14,9 +16,9 @@ export default function Settings() {
   const [tab, setTab] = useState(0);
   return (
     <>
-      <PageHeader title="Settings" subtitle="Society profile, structure, billing rules, bank accounts and logins" />
+      <PageHeader title="Settings" subtitle="Society profile, structure, billing rules, bank accounts, logins, approval rules and notifications" />
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ mb: 3 }}>
-        <Tab label="Society profile" /><Tab label="Structure" /><Tab label="Billing & GST" /><Tab label="Notices & branding" /><Tab label="Bank accounts" /><Tab label="Users & access" />
+        <Tab label="Society profile" /><Tab label="Structure" /><Tab label="Billing & GST" /><Tab label="Notices & branding" /><Tab label="Bank accounts" /><Tab label="Users & access" /><Tab label="Approval rules" /><Tab label="Notifications" />
       </Tabs>
       {tab === 0 && <Profile />}
       {tab === 1 && <Structure />}
@@ -24,6 +26,8 @@ export default function Settings() {
       {tab === 3 && <Branding />}
       {tab === 4 && <Banks />}
       {tab === 5 && <UsersAccess />}
+      {tab === 6 && <ApprovalRulesEditor />}
+      {tab === 7 && <Notifications />}
     </>
   );
 }

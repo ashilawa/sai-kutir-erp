@@ -3,7 +3,8 @@ package com.saikutir.erp.admin;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.saikutir.erp.common.AuditService;
-import com.saikutir.erp.common.MailService;
+import com.saikutir.erp.notify.NotificationService;
+import com.saikutir.erp.notify.NotificationTemplates;
 import com.saikutir.erp.common.Rows;
 import com.saikutir.erp.security.CurrentUser;
 import com.saikutir.erp.security.TenantContext;
@@ -32,7 +33,8 @@ import java.util.*;
 public class BillingOpsController {
 
     static final String COMMITTEE = "hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER')";
-    static final String APPROVER = "hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER')";
+    /** Coarse gate; the society's approval rules decide who may approve adjustments. */
+    static final String APPROVER = "hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER','ACCOUNTANT')";
     static final String OWNERS = """
             coalesce(p.bill_to_name, (select string_agg(m.full_name, ' & ' order by pm.is_primary desc, m.full_name)
                from property_members pm join members m on m.society_id = pm.society_id and m.id = pm.member_id
@@ -73,15 +75,18 @@ public class BillingOpsController {
     private final JdbcClient jdbc;
     private final ObjectMapper mapper;
     private final AuditService audit;
-    private final MailService mail;
+    private final NotificationService notify;
     private final BillScheduler scheduler;
+    private final ApprovalPolicyService policies;
 
-    public BillingOpsController(JdbcClient jdbc, ObjectMapper mapper, AuditService audit, MailService mail, BillScheduler scheduler) {
+    public BillingOpsController(JdbcClient jdbc, ObjectMapper mapper, AuditService audit, NotificationService notify, BillScheduler scheduler,
+                                ApprovalPolicyService policies) {
+        this.policies = policies;
         this.scheduler = scheduler;
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.audit = audit;
-        this.mail = mail;
+        this.notify = notify;
     }
 
     private static long sid() { return TenantContext.require(); }
@@ -412,7 +417,10 @@ public class BillingOpsController {
                        c.name as cycle_name,
                        (select string_agg(distinct m.email, ',') from property_members pm join members m on m.society_id = pm.society_id and m.id = pm.member_id
                          where pm.society_id = b.society_id and pm.property_id = b.property_id and pm.to_date is null
-                           and pm.relation in ('OWNER','CO_OWNER') and coalesce(m.email, '') <> '') as emails
+                           and pm.relation in ('OWNER','CO_OWNER') and coalesce(m.email, '') <> '') as emails,
+                       (select string_agg(distinct m.phone, ',') from property_members pm join members m on m.society_id = pm.society_id and m.id = pm.member_id
+                         where pm.society_id = b.society_id and pm.property_id = b.property_id and pm.to_date is null
+                           and pm.relation in ('OWNER','CO_OWNER') and coalesce(m.phone, '') <> '') as phones
                 from bills b join properties p on p.society_id = b.society_id and p.id = b.property_id
                 join societies s on s.id = b.society_id
                 left join billing_cycles c on c.society_id = b.society_id and c.id = b.billing_cycle_id
@@ -420,16 +428,18 @@ public class BillingOpsController {
                   and ((cast(:c as bigint) is not null and b.billing_cycle_id = :c) or b.id in (:ids))
                 """.formatted(UNIT)).param("sid", sid).param("c", r.cycleId())
                 .param("ids", r.billIds() == null || r.billIds().isEmpty() ? List.of(-1L) : r.billIds()).query().listOfRows();
-        if (!mail.configured()) {
+        boolean smsOn = smsEnabled(sid) && notify.smsReady();
+        if (!notify.emailReady() && !smsOn) {
             return Map.of("notConfigured", true, "bills", bills.size(),
                     "withEmail", bills.stream().filter(b -> b.get("emails") != null).count());
         }
-        int sent = 0, failed = 0, noEmail = 0;
+        int sent = 0, failed = 0, noEmail = 0, smsQueued = 0;
         for (Map<String, Object> b : bills) {
-            String emails = (String) b.get("emails");
-            if (emails == null) { noEmail++; continue; }
-            boolean ok = false;
-            for (String to : emails.split(",")) {
+            String emails = notify.emailReady() ? (String) b.get("emails") : null;
+            String phones = smsOn ? (String) b.get("phones") : null;
+            if (emails == null && phones == null) { noEmail++; continue; }
+            long billId = ((Number) b.get("id")).longValue();
+            if (emails != null) {
                 String body = """
                         Dear member,
 
@@ -444,15 +454,22 @@ public class BillingOpsController {
 
                         — %s""".formatted(b.get("bill_no"), b.get("unit"), b.get("cycle_name") == null ? "" : " (" + b.get("cycle_name") + ")",
                         b.get("bill_date"), b.get("due_date"), b.get("total"), b.get("balance"), b.get("society"));
-                ok |= "SENT".equals(mail.send(to.trim(), "[" + b.get("society") + "] Maintenance bill " + b.get("bill_no"), body));
+                for (String to : emails.split(","))
+                    notify.email(to.trim(), "[" + b.get("society") + "] Maintenance bill " + b.get("bill_no"), body, "BILL", "bill", billId);
             }
-            if (ok) {
-                sent++;
-                jdbc.sql("update bills set emailed_at = now() where society_id = :sid and id = :id").param("sid", sid).param("id", b.get("id")).update();
-            } else failed++;
+            if (phones != null) {
+                for (String ph : phones.split(",")) {
+                    String m10 = mobile10(ph);
+                    if (m10 == null) continue;
+                    notify.sms(m10, NotificationTemplates.billSms((String) b.get("society"), (String) b.get("bill_no"), b.get("total"), b.get("due_date")), "BILL", "bill", billId);
+                    smsQueued++;
+                }
+            }
+            sent++;
+            jdbc.sql("update bills set emailed_at = now() where society_id = :sid and id = :id").param("sid", sid).param("id", billId).update();
         }
         audit.log("BILLS_EMAILED", "bill", null, Map.of("sent", sent, "failed", failed));
-        return Map.of("sent", sent, "failed", failed, "noEmail", noEmail, "bills", bills.size());
+        return Map.of("sent", sent, "failed", failed, "noEmail", noEmail, "bills", bills.size(), "queued", true, "sms", smsQueued);
     }
 
     // ================================================================ outstanding (with ageing)
@@ -501,6 +518,7 @@ public class BillingOpsController {
         return jdbc.sql("""
                 select a.*, %s as unit, %s as owner_names, ac.name as account_name, b.bill_no,
                        cu.full_name as created_by_name, du.full_name as decided_by_name,
+                       (select count(*) from approval_votes av where av.society_id = a.society_id and av.entity_type = 'bill_adjustment' and av.entity_id = a.id) as approvals,
                        (select receipt_no from payments pa where pa.society_id = a.society_id and pa.id = a.payment_id) as credit_note_no,
                        (select bill_no from bills db where db.society_id = a.society_id and db.id = a.debit_bill_id) as debit_bill_no
                 from bill_adjustments a join properties p on p.society_id = a.society_id and p.id = a.property_id
@@ -529,6 +547,15 @@ public class BillingOpsController {
     @PreAuthorize(APPROVER)
     @Transactional
     public Map<String, Object> approveAdjustment(@PathVariable long id) {
+        var a = Rows.one(jdbc.sql("select created_by, amount, status from bill_adjustments where society_id = :sid and id = :id")
+                .param("sid", sid()).param("id", id).query().listOfRows(), "Adjustment");
+        if (!"PENDING".equals(a.get("status"))) throw Rows.bad("Adjustment already decided");
+        var outcome = policies.approve("ADJUSTMENT", "bill_adjustment", id,
+                a.get("created_by") == null ? null : ((Number) a.get("created_by")).longValue(), (BigDecimal) a.get("amount"));
+        if (!outcome.finalised()) {
+            audit.log("ADJUSTMENT_APPROVAL_RECORDED", "bill_adjustment", id, Map.of("approvals", outcome.approvals(), "required", outcome.required()));
+            return ApprovalPolicyService.partial(outcome);
+        }
         jdbc.sql("select approve_adjustment(:sid, :a, :u)").param("sid", sid()).param("a", id).param("u", CurrentUser.id()).query(Object.class).optional();
         audit.log("ADJUSTMENT_APPROVED", "bill_adjustment", id, Map.of());
         return Map.of("status", "APPROVED");
@@ -538,6 +565,7 @@ public class BillingOpsController {
     @PreAuthorize(APPROVER)
     @Transactional
     public Map<String, Object> rejectAdjustment(@PathVariable long id) {
+        policies.requireApprover("ADJUSTMENT");
         int n = jdbc.sql("update bill_adjustments set status = 'REJECTED', decided_by = :u, decided_at = now() where society_id = :sid and id = :id and status = 'PENDING'")
                 .param("u", CurrentUser.id()).param("sid", sid()).param("id", id).update();
         if (n == 0) throw Rows.bad("Adjustment already decided");
@@ -613,7 +641,10 @@ public class BillingOpsController {
                        sum(b.total - b.paid_amount) as due,
                        (select string_agg(distinct m.email, ',') from property_members pm join members m on m.society_id = pm.society_id and m.id = pm.member_id
                          where pm.society_id = p.society_id and pm.property_id = p.id and pm.to_date is null
-                           and pm.relation in ('OWNER','CO_OWNER') and coalesce(m.email, '') <> '') as emails
+                           and pm.relation in ('OWNER','CO_OWNER') and coalesce(m.email, '') <> '') as emails,
+                       (select string_agg(distinct m.phone, ',') from property_members pm join members m on m.society_id = pm.society_id and m.id = pm.member_id
+                         where pm.society_id = p.society_id and pm.property_id = p.id and pm.to_date is null
+                           and pm.relation in ('OWNER','CO_OWNER') and coalesce(m.phone, '') <> '') as phones
                 from bills b join properties p on p.society_id = b.society_id and p.id = b.property_id join societies s on s.id = b.society_id
                 where b.society_id = :sid and b.status in ('OPEN','PARTIAL') and (not :od or b.due_date < current_date)
                   and (cast(:all as boolean) or p.id in (:ids))
@@ -626,25 +657,31 @@ public class BillingOpsController {
                 .param("ids", r.propertyIds() == null || r.propertyIds().isEmpty() ? List.of(-1L) : r.propertyIds())
                 .param("min", min).query().listOfRows();
         int emailed = 0;
+        boolean smsOn = smsEnabled(sid) && notify.smsReady();
         for (Map<String, Object> u : units) {
             String msg = blank(r.message()) != null ? r.message().trim()
                     : "Your maintenance dues of Rs. " + u.get("due") + " for unit " + u.get("unit") + " are pending. Please pay at the earliest to avoid interest.";
             String emails = (String) u.get("emails"), status;
+            long pid = ((Number) u.get("id")).longValue();
             if (emails == null) status = "NO_EMAIL";
-            else if (!mail.configured()) status = "NOT_CONFIGURED";
+            else if (!notify.emailReady()) status = "NOT_CONFIGURED";
             else {
-                status = "FAILED";
                 for (String to : emails.split(","))
-                    if ("SENT".equals(mail.send(to.trim(), "[" + u.get("society") + "] Payment reminder – " + u.get("unit"), "Dear member,\n\n" + msg + "\n\n— " + u.get("society"))))
-                        status = "SENT";
-                if ("SENT".equals(status)) emailed++;
+                    notify.email(to.trim(), "[" + u.get("society") + "] Payment reminder – " + u.get("unit"), "Dear member,\n\n" + msg + "\n\n— " + u.get("society"), "REMINDER", "property", pid);
+                status = "QUEUED";
+                emailed++;
             }
+            if (smsOn && u.get("phones") != null)
+                for (String ph : ((String) u.get("phones")).split(",")) {
+                    String m10 = mobile10(ph);
+                    if (m10 != null) notify.sms(m10, NotificationTemplates.reminderSms((String) u.get("society"), (String) u.get("unit"), u.get("due")), "REMINDER", "property", pid);
+                }
             jdbc.sql("insert into payment_reminders (society_id, property_id, amount_due, message, emailed_to, email_status, sent_by) values (:sid, :p, :a, :m, :e, :st, :u)")
                 .param("sid", sid).param("p", u.get("id")).param("a", u.get("due")).param("m", msg).param("e", emails).param("st", status)
                 .param("u", CurrentUser.id()).update();
         }
         audit.log("PAYMENT_REMINDERS_SENT", "payment_reminder", null, Map.of("units", units.size(), "emailed", emailed));
-        return Map.of("reminded", units.size(), "emailed", emailed, "mailConfigured", mail.configured());
+        return Map.of("reminded", units.size(), "emailed", emailed, "mailConfigured", notify.emailReady());
     }
 
     // ================================================================ import receipts (CSV)
@@ -948,5 +985,14 @@ public class BillingOpsController {
                 .query(Long.class).single();
         audit.log("NON_MEMBER_RECEIPT", "non_member_bill", id, Map.of("amount", r.amount()));
         return Map.of("id", rid);
+    }
+
+    private boolean smsEnabled(long sid) {
+        return jdbc.sql("select sms_enabled from societies where id = :sid").param("sid", sid).query(Boolean.class).optional().orElse(false);
+    }
+
+    private static String mobile10(String raw) {
+        String d = raw == null ? "" : raw.replaceAll("\\D", "");
+        return d.length() >= 10 ? d.substring(d.length() - 10) : null;
     }
 }

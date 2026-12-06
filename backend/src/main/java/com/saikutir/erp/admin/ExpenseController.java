@@ -28,10 +28,12 @@ public class ExpenseController {
 
     private final JdbcClient jdbc;
     private final AuditService audit;
+    private final ApprovalPolicyService policies;
 
-    public ExpenseController(JdbcClient jdbc, AuditService audit) {
+    public ExpenseController(JdbcClient jdbc, AuditService audit, ApprovalPolicyService policies) {
         this.jdbc = jdbc;
         this.audit = audit;
+        this.policies = policies;
     }
 
     @GetMapping("/vendors")
@@ -56,7 +58,8 @@ public class ExpenseController {
     public List<Map<String, Object>> expenses(@RequestParam(required = false) String status) {
         return jdbc.sql("""
                 select e.id, e.expense_date, e.invoice_no, e.description, e.amount, e.cgst, e.sgst, e.total, e.status, e.paid_on,
-                       e.payment_mode, v.name as vendor, a.name as category
+                       e.payment_mode, v.name as vendor, a.name as category,
+                       (select count(*) from approval_votes av where av.society_id = e.society_id and av.entity_type = 'expense' and av.entity_id = e.id) as approvals
                 from expenses e
                 join accounts a on a.society_id = e.society_id and a.id = e.expense_account_id
                 left join vendors v on v.society_id = e.society_id and v.id = e.vendor_id
@@ -86,11 +89,23 @@ public class ExpenseController {
         return Map.of("id", id);
     }
 
-    /** Only the Chairman or Treasurer can approve; posting happens inside the database transaction. */
+    /**
+     * Approval follows the society's rules (default: Chairman / Treasurer / Admin, one approval). The journal is
+     * posted only when the last required approver signs; posting happens inside the database transaction.
+     */
     @PostMapping("/expenses/{id}/approve")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','TREASURER')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER','ACCOUNTANT')")
     @Transactional
     public Map<String, Object> approve(@PathVariable long id) {
+        var e = Rows.one(jdbc.sql("select created_by, total, status from expenses where society_id = :sid and id = :id")
+                .param("sid", TenantContext.require()).param("id", id).query().listOfRows(), "Expense");
+        if (!"DRAFT".equals(e.get("status"))) throw Rows.bad("Only draft expenses can be approved");
+        var outcome = policies.approve("EXPENSE", "expense", id,
+                e.get("created_by") == null ? null : ((Number) e.get("created_by")).longValue(), (java.math.BigDecimal) e.get("total"));
+        if (!outcome.finalised()) {
+            audit.log("EXPENSE_APPROVAL_RECORDED", "expense", id, Map.of("approvals", outcome.approvals(), "required", outcome.required()));
+            return ApprovalPolicyService.partial(outcome);
+        }
         long entry = jdbc.sql("select approve_expense(:sid, :id, :u)")
                 .param("sid", TenantContext.require()).param("id", id).param("u", CurrentUser.id()).query(Long.class).single();
         audit.log("EXPENSE_APPROVED", "expense", id, Map.of("journalEntry", entry));

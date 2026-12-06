@@ -9,7 +9,9 @@ import { GrihaSetuLogo } from '../components/Brand';
 /** Public sign-up for flat / shop owners. The committee approves before the login can see anything. */
 export default function Register() {
   const societies = useQuery({ queryKey: ['register-societies'], queryFn: () => api.get<Row[]>('/auth/register/societies').then((r) => r.data) });
-  const [f, setF] = useState({ societyId: '', wing: '', unitNo: '', fullName: '', phone: '', email: '', password: '', confirm: '', relation: 'OWNER' });
+  const [f, setF] = useState({ societyId: '', wing: '', unitNo: '', fullName: '', phone: '', email: '', password: '', confirm: '', relation: 'OWNER', otp: '' });
+  // E-mail verification: when the platform can send e-mail, a 6-digit code is sent before the request is created.
+  const [codeSent, setCodeSent] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
@@ -20,8 +22,13 @@ export default function Register() {
     setError('');
     if (f.password !== f.confirm) { setError('Passwords do not match'); return; }
     if (!/^[6-9]\d{9}$/.test(f.phone.replace(/\D/g, '').slice(-10))) { setError('Enter a valid 10-digit mobile number'); return; }
+    if (f.password.length < 8 || !/[A-Za-z]/.test(f.password) || !/\d/.test(f.password)) { setError('Password must be at least 8 characters with a letter and a number'); return; }
     setBusy(true);
     try {
+      if (!codeSent) {
+        const { data: o } = await api.post('/auth/register/otp', { societyId: Number(f.societyId), email: f.email });
+        if (o.required) { setCodeSent(true); return; }
+      }
       const { data } = await api.post('/auth/register', { ...f, societyId: Number(f.societyId) });
       setDone(data.society);
     } catch (err) {
@@ -49,8 +56,9 @@ export default function Register() {
               </Stack>
             ) : (
               <form onSubmit={submit}>
-                <Typography variant="h5" sx={{ mb: 0.5 }}>Register as a flat owner</Typography>
-                <Typography color="text.secondary" sx={{ mb: 3 }}>For owners and co-owners. Family members are added later by the owner from their profile.</Typography>
+                <Typography variant="h5" sx={{ mb: 0.5 }}>Request access to your society</Typography>
+                <Typography color="text.secondary" sx={{ mb: 3 }}>For owners, co-owners and family members. The society committee checks and approves every request.
+                  Already using GrihaSetu in another society? Use the same e-mail and password.</Typography>
                 <Stack spacing={2}>
                   {error && <Alert severity="error">{error}</Alert>}
                   <TextField select label="Your society" value={f.societyId} onChange={set('societyId')} required>
@@ -63,15 +71,26 @@ export default function Register() {
                   <ToggleButtonGroup exclusive size="small" color="primary" value={f.relation} onChange={(_, v) => v && setF({ ...f, relation: v })}>
                     <ToggleButton value="OWNER">I am the owner</ToggleButton>
                     <ToggleButton value="CO_OWNER">I am a co-owner</ToggleButton>
+                    <ToggleButton value="FAMILY">Family member</ToggleButton>
                   </ToggleButtonGroup>
                   <TextField label="Full name (as on the agreement)" value={f.fullName} onChange={set('fullName')} required />
                   <TextField label="Mobile number" value={f.phone} onChange={set('phone')} required inputProps={{ inputMode: 'tel' }} helperText="You can sign in with this number" />
                   <TextField label="Email" type="email" value={f.email} onChange={set('email')} required />
                   <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                    <TextField label="Password (8+ characters)" type="password" value={f.password} onChange={set('password')} required sx={{ flex: 1 }} autoComplete="new-password" />
+                    <TextField label="Password" helperText="8+ characters, a letter and a number" type="password" value={f.password} onChange={set('password')} required sx={{ flex: 1 }} autoComplete="new-password" />
                     <TextField label="Confirm password" type="password" value={f.confirm} onChange={set('confirm')} required sx={{ flex: 1 }} autoComplete="new-password" />
                   </Stack>
-                  <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? 'Sending…' : 'Send for approval'}</Button>
+                  {codeSent && (
+                    <>
+                      <Alert severity="info">We sent a 6-digit code to {f.email}. Enter it to confirm the e-mail is yours. It is valid for 10 minutes.</Alert>
+                      <TextField label="Verification code" value={f.otp} onChange={set('otp')} required autoFocus
+                        inputProps={{ inputMode: 'numeric', maxLength: 6, autoComplete: 'one-time-code' }} />
+                    </>
+                  )}
+                  <Button type="submit" variant="contained" size="large" disabled={busy}>
+                    {busy ? 'Sending…' : codeSent ? 'Verify and send for approval' : 'Continue'}
+                  </Button>
+                  {codeSent && <Button size="small" disabled={busy} onClick={() => { setCodeSent(false); setF({ ...f, otp: '' }); }}>Change e-mail / send a new code</Button>}
                   <Button component={RouterLink} to="/login">I already have a login</Button>
                 </Stack>
               </form>

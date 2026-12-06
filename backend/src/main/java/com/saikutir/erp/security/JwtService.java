@@ -27,11 +27,13 @@ public class JwtService {
         this.expiry = Duration.ofMinutes(expiryMinutes);
     }
 
-    public String issue(long userId, boolean platformAdmin, Long societyId) {
+    /** @param tokenVersion users.token_version; bumping it in the database revokes every earlier token. */
+    public String issue(long userId, boolean platformAdmin, Long societyId, int tokenVersion) {
         Instant now = Instant.now();
         var b = Jwts.builder()
                 .subject(Long.toString(userId))
                 .claim("pa", platformAdmin)
+                .claim("tv", tokenVersion)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(expiry)));
         if (societyId != null) b.claim("sid", societyId);
