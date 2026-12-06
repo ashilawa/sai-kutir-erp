@@ -21,7 +21,7 @@ import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import AdminPanelSettingsRoundedIcon from '@mui/icons-material/AdminPanelSettingsRounded';
 import { ReactNode, useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { APPROVER_ROLES, COMMITTEE_ROLES, ROLE_LABEL, VIEW_ROLES, hasRole, useAuth } from '../auth';
+import { APPROVER_ROLES, COMMITTEE_ROLES, ROLE_LABEL, VIEW_ROLES, WRITE_ROLES, hasRole, useAuth } from '../auth';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import { GrihaSetuLogo, SocietyLogo } from './Brand';
 import AccountBalanceRoundedIcon from '@mui/icons-material/AccountBalanceRounded';
@@ -37,23 +37,36 @@ import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import FlagRoundedIcon from '@mui/icons-material/FlagRounded';
 import CloudUploadRoundedIcon from '@mui/icons-material/CloudUploadRounded';
+import AddHomeRoundedIcon from '@mui/icons-material/AddHomeRounded';
+import BusinessRoundedIcon from '@mui/icons-material/BusinessRounded';
+import HandymanRoundedIcon from '@mui/icons-material/HandymanRounded';
+import SavingsRoundedIcon from '@mui/icons-material/SavingsRounded';
+import DueAlerts from './DueAlerts';
 
 const WIDTH = 256;
 
-interface SubItem { label: string; to: string; icon?: ReactNode; group?: string; color?: string; badge?: number | string; alert?: boolean }
+interface SubItem { label: string; to: string; icon?: ReactNode; group?: string; color?: string; badge?: number | string; alert?: boolean; roles?: string[] }
 interface NavItem { label: string; to: string; icon: ReactNode; roles?: string[]; badge?: number; children?: SubItem[] }
 interface NavGroup { title?: string; items: NavItem[] }
 
 const ADMIN_NAV: NavGroup[] = [
   { items: [{ label: 'Dashboard', to: '/admin', icon: <SpaceDashboardRoundedIcon /> }] },
   { title: 'Community', items: [
-    { label: 'Units', to: '/admin/properties', icon: <ApartmentRoundedIcon /> },
-    { label: 'Members/ownership', to: '/admin/members', icon: <PeopleAltRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT'] },
-    { label: 'Managing committee', to: '/admin/committee', icon: <GroupsRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT', 'AUDITOR'] },
-    { label: 'Approvals', to: '/admin/approvals', icon: <HowToRegRoundedIcon />, roles: APPROVER_ROLES },
-    { label: 'Vehicles', to: '/admin/vehicles', icon: <DirectionsCarRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT'] },
-    { label: 'Notices', to: '/admin/notices', icon: <CampaignRoundedIcon />, roles: VIEW_ROLES },
-    { label: 'Help desk', to: '/admin/tickets', icon: <SupportAgentRoundedIcon />, roles: VIEW_ROLES },
+    // "Units management" and "Society management" are menus of their own; their link is the first sub-item the user may open
+    { label: 'Units management', to: '/admin/properties', icon: <ApartmentRoundedIcon />, children: [
+      { label: 'Manage units', to: '/admin/properties', icon: <ApartmentRoundedIcon /> },
+      { label: 'Add unit', to: '/admin/properties?action=add', icon: <AddHomeRoundedIcon />, roles: WRITE_ROLES },
+      { label: 'Change ownership', to: '/admin/properties?action=transfer', icon: <SwapHorizRoundedIcon />, roles: COMMITTEE_ROLES },
+      { label: 'Members/ownership', to: '/admin/members', icon: <PeopleAltRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT'] },
+    ] },
+    { label: 'Society management', to: '/admin/society', icon: <BusinessRoundedIcon />, children: [
+      { label: 'Pending approvals', to: '/admin/approvals', icon: <HowToRegRoundedIcon />, roles: APPROVER_ROLES, alert: true },
+      { label: 'Notices', to: '/admin/notices', icon: <CampaignRoundedIcon />, roles: VIEW_ROLES },
+      { label: 'Managing committee', to: '/admin/committee', icon: <GroupsRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT', 'AUDITOR'] },
+      { label: 'Vehicles', to: '/admin/vehicles', icon: <DirectionsCarRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT'] },
+      { label: 'Help desk', to: '/admin/tickets', icon: <SupportAgentRoundedIcon />, roles: VIEW_ROLES },
+      { label: 'AMC contracts', to: '/admin/amc', icon: <HandymanRoundedIcon /> },
+    ] },
   ] },
   { title: 'Finance', items: [
     { label: 'Billing', to: '/admin/billing', icon: <TuneRoundedIcon />, children: [
@@ -68,6 +81,7 @@ const ADMIN_NAV: NavGroup[] = [
       { label: 'Import from Tally', to: '/admin/accounting/tally', icon: <CloudUploadRoundedIcon /> },
     ] },
     { label: 'Expenses', to: '/admin/expenses', icon: <ShoppingCartRoundedIcon /> },
+    { label: 'Investments & FDs', to: '/admin/investments', icon: <SavingsRoundedIcon /> },
     { label: 'Reports', to: '/admin/reports', icon: <InsightsRoundedIcon /> },
   ] },
   { title: 'Administration', items: [
@@ -117,14 +131,25 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
   const base = portal === 'admin' ? ADMIN_NAV : portal === 'member' ? MEMBER_NAV : PLATFORM_NAV;
   let groups: NavGroup[] = base
     .map((g) => ({ ...g, items: g.items.filter((it) => !it.roles || hasRole(session, it.roles))
-      .map((it) => (it.to === '/admin/approvals' ? { ...it, badge: pending.data } : it)) }))
+      .map((it) => {
+        if (!it.children) return it;
+        const children = it.children.filter((c) => !c.roles || hasRole(session, c.roles))
+          .map((c) => (c.to === '/admin/approvals' ? { ...c, badge: pending.data } : c));
+        const badge = children.filter((c) => c.alert && c.to !== it.to).reduce((n, c) => n + (Number(c.badge) || 0), 0) || undefined;
+        // a menu-only parent (no page of its own) opens its first permitted sub-item
+        return it.to === '/admin/society' ? { ...it, children, badge, to: children[0]?.to ?? it.to } : { ...it, children, badge: it.badge ?? badge };
+      })
+      .filter((it) => !it.children || it.children.length > 0) }))
     .filter((g) => g.items.length > 0);
+  const pathOf = (to: string) => to.split('?')[0];
+  const under = (to: string) => loc.pathname === pathOf(to) || loc.pathname.startsWith(`${pathOf(to)}/`);
   // Committee members who also own a flat get a link to their own bills; residents of the admin portal get a way back.
   if (portal === 'admin' && session?.hasUnits) groups = [...groups, { title: 'Personal', items: [{ label: 'My flat & bills', to: '/member', icon: <HomeRoundedIcon /> }] }];
   if (portal === 'member' && session?.role && session.role !== 'MEMBER') groups = [...groups, { title: 'Committee', items: [{ label: 'Society admin', to: '/admin', icon: <SpaceDashboardRoundedIcon /> }] }];
   const title = portal === 'platform' ? 'Platform console' : session?.societyName ?? '';
   const subtitle = portal === 'platform' ? 'Platform' : session?.societyType ?? 'Society';
-  const allTos = [...ADMIN_NAV, ...MEMBER_NAV, ...PLATFORM_NAV].flatMap((g) => g.items.flatMap((i) => [i.to, ...(i.children ?? []).map((c) => c.to)]));
+  const allTos = [...ADMIN_NAV, ...MEMBER_NAV, ...PLATFORM_NAV].flatMap((g) => g.items.flatMap((i) => [i.to, ...(i.children ?? []).map((c) => c.to)]))
+    .filter((t) => !t.includes('?'));
   const best = allTos.filter((t) => (ROOTS.includes(t) ? loc.pathname === t : loc.pathname === t || loc.pathname.startsWith(`${t}/`))).sort((a, b) => b.length - a.length)[0];
   const isActive = (to: string) => to === best;
   const p = theme.palette.primary;
@@ -148,13 +173,15 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
             </ListSubheader>) : undefined}>
             {g.items.map((it) => {
               const kids = it.children;
-              const inside = !!kids && (loc.pathname === it.to || loc.pathname.startsWith(`${it.to}/`));
+              const inside = !!kids && (under(it.to) || kids.some((c) => under(c.to)));
               const isOpen = kids ? (expanded[it.to] ?? inside) : false;
               const active = kids ? inside && !isOpen : isActive(it.to);
               // a parent with sub-items: its own path counts as its first sub-item (Billing overview / Accounting vouchers)
-              const kidActive = (c: SubItem, i: number) => isActive(c.to) || (i === 0 && best === it.to);
+              const here = `${loc.pathname}${loc.search}`;
+              const kidActive = (c: SubItem, i: number) => (c.to.includes('?') ? here === c.to
+                : (isActive(c.to) || (i === 0 && best === it.to)) && !kids?.some((k) => k.to.includes('?') && here === k.to));
               return (
-                <Box key={it.to}>
+                <Box key={it.label}>
                 <ListItemButton onClick={() => {
                   if (kids) { setExpanded((e) => ({ ...e, [it.to]: !isOpen })); if (!inside) nav(it.to); if (!inside) setOpen(false); }
                   else { nav(it.to); setOpen(false); }
@@ -238,6 +265,7 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
                 </Stack>
               )}
             </Box>
+            {portal === 'admin' && <DueAlerts />}
             <Box onClick={(e) => setAnchor(e.currentTarget)} sx={{ display: 'flex', alignItems: 'center', gap: 1, cursor: 'pointer', borderRadius: 3, px: 1, py: 0.5, '&:hover': { bgcolor: 'action.hover' } }}>
               <Box sx={{ textAlign: 'right', display: { xs: 'none', sm: 'block' } }}>
                 <Typography variant="body2" fontWeight={650} lineHeight={1.2}>{session?.user.name}</Typography>

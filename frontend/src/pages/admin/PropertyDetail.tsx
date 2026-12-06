@@ -2,7 +2,7 @@ import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, IconButton, MenuI
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, dateStr, errMsg, money, Row, today } from '../../api';
 import { COMMITTEE_ROLES, hasRole, useAuth, WRITE_ROLES } from '../../auth';
 import { FormDialog, PageHeader, useToast } from '../../components/common';
@@ -63,6 +63,13 @@ export default function PropertyDetail() {
     onError: (e) => toast.fail(errMsg(e)),
   });
   const newOwner = () => ({ fullName: '', phone: '', email: '', relation: 'OWNER' });
+  // opened from Units management → Change ownership
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (params.get('action') !== 'transfer') return;
+    if (canTransfer) setXfer({ effectiveDate: today(), owners: [newOwner()], billToName: '', keepFamily: false });
+    params.delete('action'); setParams(params, { replace: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setOwner = (i: number, k: string, v: string) => setXfer({ ...xfer!, owners: xfer!.owners.map((o, j) => (j === i ? { ...o, [k]: v } : o)) });
 
   return (

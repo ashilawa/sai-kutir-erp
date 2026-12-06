@@ -6,6 +6,7 @@ import { WRITE_ROLES, hasRole, useAuth } from '../../auth';
 import { useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
 import { when } from '../../components/TicketThread';
+import DueAlertSettings from '../../components/DueAlertSettings';
 
 const COLOR: Record<string, 'success' | 'warning' | 'error' | 'default' | 'info'> = { SENT: 'success', QUEUED: 'info', SENDING: 'info', FAILED: 'error', NOT_CONFIGURED: 'warning', CANCELLED: 'default' };
 
@@ -25,6 +26,7 @@ export default function Notifications() {
   const on = (b: unknown) => (b ? 'on' : 'off');
   return (
     <Stack spacing={2}>
+      <DueAlertSettings />
       {s && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 1.5 }}>
           <Alert severity={s.emailReady ? 'success' : 'warning'} icon={false}>

@@ -37,7 +37,7 @@ flowchart LR
 ```
 
 * **Modular monolith.** One Spring Boot application, packages by business area:
-  `auth`, `security`, `platform`, `admin`, `member`, `notice`, `helpdesk`, `notify`, `common`, `config`.
+  `auth`, `security`, `platform`, `admin`, `member`, `notice`, `helpdesk`, `registers`, `notify`, `common`, `config`.
   Each package could become its own service later; today one deployable keeps operations simple.
 * **One tenant = one housing society.** Every society-owned table carries `society_id`, with composite
   foreign keys `(society_id, id)` and PostgreSQL Row-Level Security.
@@ -59,6 +59,7 @@ flowchart LR
 | `admin` | Society back office: units, members, billing, receipts, expenses, accounting, migration, reports, users, approvals, approval rules |
 | `member` | Resident portal: own units, bills, ledger, payments, family requests |
 | `notice`, `helpdesk` | Notice board (with e-mail), complaint tickets |
+| `registers` | AMC contracts and investments (FD / RD / bonds) with renew / withdraw / cancel; due alerts and the daily committee e-mail digest (`DueAlertService`) |
 | `notify` | **Shared notification service**: outbox table, background worker, SMTP and SMS adapters, delivery log |
 | `common` | Audit log, account helpers, SMTP transport, configuration helpers |
 
@@ -143,7 +144,19 @@ flowchart LR
   text is blanked as soon as they are sent.
 * **Platform control:** the platform admin enables SMS alerts per society (SMS costs money).
 
-## 7. Sign-in methods
+## 7. AMC and investment reminders
+
+* An AMC contract or an investment with a maturity date is **due** from *alert window* days (default 60, set in
+  Settings → Notifications) before its end / maturity date, and stays due — overdue included — until it is
+  renewed, withdrawn or cancelled. Renewing closes the old row and creates a new one, so history is kept.
+* **In-app:** dashboard card, a bell with the count in the top bar, and a reminder pop-up shown once after each
+  sign-in to committee roles (plus a desktop notification if the browser allows it).
+* **E-mail (optional):** a daily 7:30 digest through the outbox to active committee members, when an item first
+  enters the window, at 45 / 30 / 15 / 7 / 3 / 1 days, on the day, and weekly while overdue.
+* **WhatsApp:** setting reserved (`due_alert_whatsapp`); enabled once a WhatsApp Business API adapter is added to
+  the notification service as another channel.
+
+## 8. Sign-in methods
 
 | Method | Default | Controlled by |
 |---|---|---|
@@ -155,7 +168,7 @@ flowchart LR
 A user may use a method if **any** of their active societies allows it. Platform admins, and residents
 waiting for approval, can always use a password. Details in [security-design.md](security-design.md).
 
-## 8. Data model (main groups)
+## 9. Data model (main groups)
 
 | Group | Tables |
 |---|---|
@@ -166,11 +179,12 @@ waiting for approval, can always use a password. Details in [security-design.md]
 | Money in / out | `payments`, `payment_allocations`, `payment_claims`, `payment_reminders`, `bank_accounts`, `vendors`, `expenses` |
 | Ledger | `financial_years`, `accounts`, `journal_entries`, `journal_lines`, `number_sequences`, Tally mappings / logs |
 | Engagement | `notices`, `tickets`, `ticket_comments`, `notification_outbox` |
+| Registers | `amc_contracts`, `investments` (each renewal is a new row linked by `renewed_from`); alert settings on `society_settings` |
 | Audit | `audit_logs` (business actions per society; sign-in events at platform level) |
 
 See [database-design.md](database-design.md) for keys and RLS.
 
-## 9. Roles
+## 10. Roles
 
 | Role | Can do |
 |---|---|
@@ -182,7 +196,7 @@ See [database-design.md](database-design.md) for keys and RLS.
 | Member | Own units only (member portal) |
 | Platform admin | Platform console only; no society data without a society role |
 
-## 10. Deployment
+## 11. Deployment
 
 ```mermaid
 flowchart LR

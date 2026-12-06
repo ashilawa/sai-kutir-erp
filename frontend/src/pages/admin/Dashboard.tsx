@@ -12,6 +12,8 @@ import { useNavigate } from 'react-router-dom';
 import { api, dateStr, money, Row } from '../../api';
 import { useAuth } from '../../auth';
 import { BarChart, PageHeader, StatCard, StatusChip } from '../../components/common';
+import { DueList, useDueAlerts } from '../../components/DueAlerts';
+import EventRepeatRoundedIcon from '@mui/icons-material/EventRepeatRounded';
 
 export default function Dashboard() {
   const nav = useNavigate();
@@ -19,6 +21,7 @@ export default function Dashboard() {
   const { data } = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get<Row>('/admin/reports/dashboard').then((r) => r.data) });
   const tickets = useQuery({ queryKey: ['tickets-summary'], queryFn: () => api.get<Row>('/admin/tickets/summary').then((r) => r.data) });
   const recent = useQuery({ queryKey: ['tickets', 'ACTIVE'], queryFn: () => api.get<Row[]>('/admin/tickets', { params: { status: 'ACTIVE' } }).then((r) => r.data) });
+  const due = useDueAlerts();
   const notices = useQuery({ queryKey: ['notices'], queryFn: () => api.get<Row>('/admin/notices').then((r) => r.data) });
   if (!data) return <Typography>Loading…</Typography>;
   const collectionPct = Number(data.billed) > 0 ? Math.round((Number(data.collected) / Number(data.billed)) * 100) : 0;
@@ -44,6 +47,37 @@ export default function Dashboard() {
           sub={Number(t.urgent ?? 0) > 0 ? `${t.urgent} urgent` : `${t.resolved_30d ?? 0} resolved in 30 days`} icon={<SupportAgentRoundedIcon />}
           color={Number(t.urgent ?? 0) > 0 ? '#d32f2f' : '#1565c0'} onClick={() => nav('/admin/tickets')} />
       </Box>
+
+      {due.data && (() => {
+        const items = due.data.items;
+        const overdue = items.filter((i) => Number(i.days_left) < 0).length;
+        return (
+          <Card sx={{ mt: 2, borderLeft: '4px solid', borderLeftColor: overdue ? 'error.main' : items.length ? 'warning.main' : 'success.main' }}>
+            <CardContent>
+              <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1 }}>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <EventRepeatRoundedIcon color={overdue ? 'error' : items.length ? 'warning' : 'success'} />
+                  <Box>
+                    <Typography variant="h6" lineHeight={1.2}>Renewals & maturities — next {Math.round(due.data.days / 30) === 2 ? '2 months' : `${due.data.days} days`}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {items.length ? `${items.length} item${items.length === 1 ? '' : 's'}${overdue ? `, ${overdue} overdue` : ''} · shown until renewed, withdrawn or cancelled` : 'No AMC renewal or investment maturity coming up'}
+                    </Typography>
+                  </Box>
+                </Stack>
+                <Stack direction="row" spacing={1}>
+                  <Button size="small" onClick={() => nav('/admin/amc')}>AMC contracts</Button>
+                  <Button size="small" onClick={() => nav('/admin/investments')}>Investments & FDs</Button>
+                </Stack>
+              </Stack>
+              {items.length > 0 && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: items.length > 3 ? '1fr 1fr' : '1fr' }, columnGap: 2 }}>
+                <DueList items={items.slice(0, Math.ceil(Math.min(items.length, 10) / (items.length > 3 ? 2 : 1)))} />
+                {items.length > 3 && <DueList items={items.slice(Math.ceil(Math.min(items.length, 10) / 2), 10)} />}
+              </Box>}
+              {items.length > 10 && <Typography variant="caption" color="text.secondary">+ {items.length - 10} more — see the bell icon at the top.</Typography>}
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       <Box sx={{ display: 'grid', gap: 2, mt: 2, gridTemplateColumns: { xs: '1fr', lg: '2fr 1fr' } }}>
         <Card>

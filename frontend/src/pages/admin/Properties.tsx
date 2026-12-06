@@ -1,9 +1,9 @@
 import { Autocomplete, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChangeEvent, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, dateStr, errMsg, money, Row } from '../../api';
-import { useAuth, WRITE_ROLES } from '../../auth';
+import { COMMITTEE_ROLES, useAuth, WRITE_ROLES } from '../../auth';
 import { FormDialog, PageHeader, pretty, useToast } from '../../components/common';
 import { CATEGORY_COLOR } from '../../components/StructureEditors';
 import DataTable from '../../components/DataTable';
@@ -20,12 +20,24 @@ export default function Properties() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(empty);
   const [q, setQ] = useState('');
+  const [params, setParams] = useSearchParams();
+  const [pick, setPick] = useState(false);
+  const [picked, setPicked] = useState<Row | null>(null);
 
   const { data } = useQuery({ queryKey: ['properties'], queryFn: () => api.get<Row[]>('/admin/properties').then((r) => r.data) });
   const types = useQuery({ queryKey: ['unit-types', '/admin'], queryFn: () => api.get<Row[]>('/admin/unit-types').then((r) => r.data) });
   const wings = useQuery({ queryKey: ['wings', '/admin'], queryFn: () => api.get<Row[]>('/admin/wings').then((r) => r.data) });
   const [typeFilter, setTypeFilter] = useState('');
   const [wingFilter, setWingFilter] = useState('');
+
+  // sidebar shortcuts: Units management → Add unit (?action=add) / Change ownership (?action=transfer)
+  const action = params.get('action');
+  useEffect(() => {
+    if (!action || !types.data) return;
+    if (action === 'add' && canWrite) { setForm({ ...empty, propertyType: types.data.find((t) => t.is_active)?.code ?? '' }); setOpen(true); }
+    if (action === 'transfer' && COMMITTEE_ROLES.includes(session?.role ?? '')) { setPicked(null); setPick(true); }
+    params.delete('action'); setParams(params, { replace: true });
+  }, [action, types.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const create = useMutation({
     mutationFn: () => api.post('/admin/properties', {
@@ -97,6 +109,13 @@ export default function Properties() {
               : <Typography variant="body2" color="text.secondary">Clear</Typography>) },
         ]}
       />
+      <FormDialog open={pick} title="Change ownership — choose the unit" onClose={() => setPick(false)} submitLabel="Continue"
+        onSubmit={() => { if (picked) nav(`/admin/properties/${picked.id}?action=transfer`); else toast.fail('Choose a unit'); }}>
+        <Typography variant="body2" color="text.secondary">Pick the flat / shop being sold or transferred. You will enter the new owner(s) and the transfer date next; the old owners' links end on that date and dues stay with the unit.</Typography>
+        <Autocomplete options={data ?? []} value={picked} onChange={(_, v) => setPicked(v)} autoHighlight
+          getOptionLabel={(r) => `${r.wing ? `${r.wing}-` : ''}${r.unit_no}${r.owners ? ` · ${r.owners}` : ''}`}
+          renderInput={(p) => <TextField {...p} label="Unit" autoFocus />} />
+      </FormDialog>
       <FormDialog open={open} title="Add unit" onClose={() => setOpen(false)} onSubmit={() => create.mutate()} busy={create.isPending}>
         <TextField label="Unit number" value={form.unitNo} onChange={(e) => setForm({ ...form, unitNo: e.target.value })} required />
         <Autocomplete freeSolo options={(wings.data ?? []).map((w) => w.name as string)} value={form.wing}

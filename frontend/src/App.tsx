@@ -27,6 +27,8 @@ import MemberTickets from './pages/member/MemberTickets';
 import MemberNotices from './pages/member/MemberNotices';
 import MemberProfile from './pages/member/MemberProfile';
 import Approvals from './pages/admin/Approvals';
+import Amc from './pages/admin/Amc';
+import Investments from './pages/admin/Investments';
 import Register from './pages/Register';
 
 function Guard({ children, allow }: { children: ReactNode; allow: 'admin' | 'member' | 'platform' }) {
@@ -68,6 +70,8 @@ export default function App() {
         <Route path="tickets" element={<Tickets />} />
         <Route path="notices" element={<Notices />} />
         <Route path="approvals" element={<Approvals />} />
+        <Route path="amc" element={<Amc />} />
+        <Route path="investments" element={<Investments />} />
       </Route>
 
       <Route path="/member" element={<Guard allow="member"><Layout portal="member" /></Guard>}>
