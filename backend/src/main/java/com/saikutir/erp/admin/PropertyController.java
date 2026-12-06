@@ -25,7 +25,9 @@ import java.util.*;
 public class PropertyController {
 
     record PropertyRequest(@NotBlank String unitNo, String wing, Integer floor, @NotBlank String propertyType,
-                           @NotNull BigDecimal areaSqft, String occupancy, String status, String billToName) {}
+                           @NotNull BigDecimal areaSqft, String occupancy, String status, String billToName,
+                           java.time.LocalDate letOutFrom, java.time.LocalDate letOutUntil, String tenantName) {}
+    record ChargesRequest(List<Long> excludedHeadIds) {}
     record NewOwner(@NotBlank String fullName, @NotBlank String phone, @NotBlank String email, String relation) {}
     record TransferRequest(@NotNull java.time.LocalDate effectiveDate, List<@Valid NewOwner> owners, String billToName, Boolean keepFamily) {}
 
@@ -42,7 +44,7 @@ public class PropertyController {
     public List<Map<String, Object>> list() {
         return jdbc.sql("""
                 select p.id, p.unit_no, p.wing, p.floor, p.property_type, ut.name as unit_type_name, ut.category, p.bill_to_name, p.bhk,
-                       p.area_sqft, p.occupancy, p.status, coalesce(b.balance, 0) as balance,
+                       p.area_sqft, p.occupancy, p.let_out_from, p.let_out_until, p.tenant_name, p.status, coalesce(b.balance, 0) as balance,
                        (select count(*) from vehicles v where v.society_id = p.society_id and v.property_id = p.id and v.is_active) as vehicles,
                        (select string_agg(m.full_name, ', ' order by m.full_name)
                           from property_members pm
@@ -72,9 +74,9 @@ public class PropertyController {
         validate(r);
         ensureWing(r.wing());
         long id = jdbc.sql("""
-                insert into properties (society_id, unit_no, wing, floor, property_type, area_sqft, occupancy, bill_to_name)
-                values (:sid, :unit, :wing, :floor, :type, :area, :occ, :bt) returning id
-                """).param("bt", blankToNull(r.billToName()))
+                insert into properties (society_id, unit_no, wing, floor, property_type, area_sqft, occupancy, bill_to_name, let_out_from, let_out_until, tenant_name)
+                values (:sid, :unit, :wing, :floor, :type, :area, :occ, :bt, :lf, :lu, :tn) returning id
+                """).param("bt", blankToNull(r.billToName())).param("lf", r.letOutFrom()).param("lu", r.letOutUntil()).param("tn", blankToNull(r.tenantName()))
             .param("sid", TenantContext.require()).param("unit", r.unitNo().trim()).param("wing", blankToNull(r.wing()))
             .param("floor", r.floor()).param("type", r.propertyType()).param("area", r.areaSqft())
             .param("occ", blankToNull(r.occupancy())).query(Long.class).single();
@@ -89,9 +91,10 @@ public class PropertyController {
         ensureWing(r.wing());
         int n = jdbc.sql("""
                 update properties set unit_no = :unit, wing = :wing, floor = :floor, property_type = :type,
-                       area_sqft = :area, occupancy = :occ, status = coalesce(:status, status), bill_to_name = :bt
+                       area_sqft = :area, occupancy = :occ, status = coalesce(:status, status), bill_to_name = :bt,
+                       let_out_from = :lf, let_out_until = :lu, tenant_name = :tn
                 where society_id = :sid and id = :id
-                """).param("bt", blankToNull(r.billToName()))
+                """).param("bt", blankToNull(r.billToName())).param("lf", r.letOutFrom()).param("lu", r.letOutUntil()).param("tn", blankToNull(r.tenantName()))
             .param("sid", TenantContext.require()).param("id", id).param("unit", r.unitNo().trim())
             .param("wing", blankToNull(r.wing())).param("floor", r.floor()).param("type", r.propertyType())
             .param("area", r.areaSqft()).param("occ", blankToNull(r.occupancy())).param("status", blankToNull(r.status()))
@@ -99,6 +102,38 @@ public class PropertyController {
         if (n == 0) throw Rows.bad("Property not found");
         audit.log("PROPERTY_UPDATED", "property", id, Map.of("unit", r.unitNo()));
         return Map.of("id", id);
+    }
+
+    /** Charge heads billed to this unit; heads can be switched off for one unit (e.g. NOC waived, no parking). */
+    @GetMapping("/{id}/charges")
+    public List<Map<String, Object>> charges(@PathVariable long id) {
+        return jdbc.sql("""
+                select ch.id, ch.code, ch.name, ch.calc_type, ch.occupancy, bs.name as scheme_name,
+                       (bs.id is null or p.property_type = any(bs.unit_types)) as in_scheme,
+                       x.charge_head_id is not null as excluded
+                from charge_heads ch
+                join properties p on p.society_id = ch.society_id and p.id = :id
+                left join billing_schemes bs on bs.society_id = ch.society_id and bs.id = ch.scheme_id
+                left join property_charge_exclusions x on x.society_id = ch.society_id and x.property_id = p.id and x.charge_head_id = ch.id
+                where ch.society_id = :sid and ch.is_active and ch.calc_type <> 'MANUAL'
+                order by ch.sort_order, ch.id""").param("sid", TenantContext.require()).param("id", id).query().listOfRows();
+    }
+
+    @PutMapping("/{id}/charges")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER')")
+    @Transactional
+    public Map<String, Object> setCharges(@PathVariable long id, @RequestBody ChargesRequest r) {
+        long sid = TenantContext.require();
+        Rows.one(jdbc.sql("select id from properties where society_id = :sid and id = :id").param("sid", sid).param("id", id).query().listOfRows(), "Unit");
+        List<Long> ids = r.excludedHeadIds() == null ? List.of() : r.excludedHeadIds();
+        jdbc.sql("delete from property_charge_exclusions where society_id = :sid and property_id = :p").param("sid", sid).param("p", id).update();
+        for (Long h : ids)
+            jdbc.sql("""
+                    insert into property_charge_exclusions (society_id, property_id, charge_head_id)
+                    select :sid, :p, id from charge_heads where society_id = :sid and id = :h""")
+                .param("sid", sid).param("p", id).param("h", h).update();
+        audit.log("UNIT_CHARGES_UPDATED", "property", id, Map.of("excluded", ids.size()));
+        return Map.of("excluded", ids.size());
     }
 
     /**
@@ -203,6 +238,7 @@ public class PropertyController {
     }
 
     private void validate(PropertyRequest r) {
+        if (r.letOutFrom() != null && r.letOutUntil() != null && r.letOutUntil().isBefore(r.letOutFrom())) throw Rows.bad("'Let out until' must be after 'Let out from'");
         boolean known = jdbc.sql("select exists(select 1 from unit_types where society_id = :sid and code = :c)")
                 .param("sid", TenantContext.require()).param("c", r.propertyType()).query(Boolean.class).single();
         if (!known) throw Rows.bad("Unknown unit type " + r.propertyType());

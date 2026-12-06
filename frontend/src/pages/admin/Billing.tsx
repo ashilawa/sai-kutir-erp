@@ -16,7 +16,7 @@ import DataTable from '../../components/DataTable';
 export const CALC_TYPES: { value: string; label: string; help: string }[] = [
   { value: 'FIXED', label: 'Fixed amount', help: 'Same amount for every unit (or per unit type / unit via rates).' },
   { value: 'PER_SQFT', label: 'Rate × area (sq ft)', help: 'Rate is multiplied by the unit\'s area.' },
-  { value: 'PCT_OF_COST', label: '% p.a. of construction cost', help: 'Sinking fund (min 0.25% p.a.) and repair fund (min 0.75% p.a.) under the bye-laws. Cost = area × construction cost per sq ft (set under Fund rules), or a unit\'s own cost. Billed pro-rata for the cycle.' },
+  { value: 'PCT_OF_COST', label: '% p.a. of construction cost', help: 'Sinking fund (min 0.25% p.a.) and repair fund (min 0.75% p.a.) under the bye-laws. Cost = area × construction cost per sq ft (set below), or a unit\'s own cost. Billed pro-rata for the cycle.' },
   { value: 'METERED', label: 'Metered (reading × rate)', help: 'Units consumed in the cycle (from Meter reading) × rate, e.g. water per kL.' },
   { value: 'PERCENT_OF_HEAD', label: '% of another charge', help: 'E.g. Non-occupancy = 10% of Maintenance. The rate is the percentage.' },
   { value: 'PARKING', label: 'Parking (per vehicle)', help: 'Billed from each unit\'s registered vehicles, with separate rates for the 1st, 2nd and 3rd vehicle.' },
@@ -97,6 +97,13 @@ export function Heads() {
   const limit = Number(settings.data?.settings?.gst_monthly_threshold ?? 7500);
   const gstOn = settings.data?.settings?.gst_registered !== false;
   const [saveTpl, setSaveTpl] = useState<{ name: string; description: string } | null>(null);
+  // construction cost (₹/sq ft) used by "% p.a. of construction cost" heads — edited inside the head dialog
+  const cost = useQuery({ queryKey: ['billing-cost'], queryFn: () => api.get<Row>('/admin/billing/cost-settings').then((x) => x.data) });
+  const [costDraft, setCostDraft] = useState<{ society: string; types: Record<string, string> } | null>(null);
+  const costFrom = (d?: Row) => ({
+    society: d?.societyCostPerSqft == null ? '' : String(Number(d.societyCostPerSqft)),
+    types: Object.fromEntries((d?.unitTypes ?? []).map((t: Row) => [t.code, t.construction_cost_per_sqft == null ? '' : String(Number(t.construction_cost_per_sqft))])),
+  });
   const refresh = () => qc.invalidateQueries({ queryKey: ['charge-heads'] });
 
   const save = useMutation({
@@ -111,9 +118,14 @@ export function Heads() {
         schemeId: f.schemeId ? Number(f.schemeId) : null, minRate: f.calcType === 'PCT_OF_COST' && f.minRate !== '' ? Number(f.minRate) : null,
         meterUnit: f.calcType === 'METERED' ? f.meterUnit || null : null,
       };
-      if (f.id) return api.put(`/admin/billing/charge-heads/${f.id}`, body).then(() => null);
+      const saveCost = () => (f.calcType === 'PCT_OF_COST' && costDraft ? api.put('/admin/billing/cost-settings', {
+        societyCostPerSqft: costDraft.society === '' ? null : Number(costDraft.society),
+        unitTypes: Object.entries(costDraft.types).map(([code, v]) => ({ code, costPerSqft: v === '' ? null : Number(v) })),
+      }).then(() => { qc.invalidateQueries({ queryKey: ['billing-cost'] }); }) : Promise.resolve());
+      if (f.id) return api.put(`/admin/billing/charge-heads/${f.id}`, body).then(saveCost).then(() => null);
       return api.post<Row>('/admin/billing/charge-heads', body).then(async (res) => {
         const id = res.data.id;
+        await saveCost();
         if (f.initialRate !== '' && !['PARKING', 'INTEREST', 'MANUAL'].includes(f.calcType)) {
           await api.post(`/admin/billing/charge-heads/${id}/rates`, { propertyType: null, propertyId: null, rate: Number(f.initialRate), effectiveFrom: today() });
         }
@@ -147,7 +159,8 @@ export function Heads() {
   const counts = { NONE: 0, THRESHOLD: 0, ALWAYS: 0 } as Record<string, number>;
   (heads.data ?? []).filter((h) => h.is_active).forEach((h) => { counts[gstTreatment(h)] += 1; });
 
-  const open = (x?: Row) => setEdit(x ? {
+  const open = (x?: Row) => { setCostDraft(costFrom(cost.data)); openHead(x); };
+  const openHead = (x?: Row) => setEdit(x ? {
     id: x.id, code: x.code, name: x.name, calcType: x.calc_type, incomeAccountId: String(x.income_account_id), gstApplicable: x.gst_applicable,
     gstRate: String(Number(x.gst_rate ?? 18)), hsnSac: x.hsn_sac ?? '999599', rateBasis: x.rate_basis ?? 'PER_MONTH', baseHeadId: x.base_head_id ? String(x.base_head_id) : '',
     occupancy: x.occupancy ?? '', gstAlways: !!x.gst_always, description: x.description ?? '', sortOrder: String(x.sort_order ?? 100), active: x.is_active, initialRate: '',
@@ -255,6 +268,22 @@ export function Heads() {
           {f.calcType === 'PCT_OF_COST' && (
             <TextField label="Legal minimum (% p.a.)" type="number" value={f.minRate} onChange={(e) => set({ minRate: e.target.value })}
               helperText="Sinking fund 0.25 · Repair & maintenance fund 0.75 (model bye-laws). A lower rate is raised to this minimum; blank = no minimum." />
+          )}
+          {f.calcType === 'PCT_OF_COST' && costDraft && (
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 2.5, bgcolor: alpha('#5e35b1', 0.03), borderColor: alpha('#5e35b1', 0.25) }}>
+              <Typography fontWeight={700} sx={{ color: '#5e35b1' }}>Construction cost per sq ft</Typography>
+              <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 1.5 }}>
+                Unit cost = area × rate (land excluded). Shared by all cost-based heads (sinking fund, repair fund). A unit-type rate overrides the society rate.
+                E.g. 650 sq ft × ₹2,500 = ₹16,25,000 → 0.25% = ₹4,062.50 a year (₹1,015.63 a quarter).
+              </Typography>
+              <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+                <TextField label="Society rate (₹ per sq ft)" type="number" value={costDraft.society} onChange={(e) => setCostDraft({ ...costDraft, society: e.target.value })} />
+                {(cost.data?.unitTypes ?? []).map((t: Row) => (
+                  <TextField key={t.code} label={`${t.name} (${t.unit_count} units) ₹/sq ft`} type="number" value={costDraft.types[t.code] ?? ''} placeholder="Uses society rate"
+                    InputLabelProps={{ shrink: true }} onChange={(e) => setCostDraft({ ...costDraft, types: { ...costDraft.types, [t.code]: e.target.value } })} />
+                ))}
+              </Box>
+            </Paper>
           )}
           {f.calcType === 'METERED' && (
             <TextField label="Meter unit (kL, kWh, units …)" value={f.meterUnit} onChange={(e) => set({ meterUnit: e.target.value })} />

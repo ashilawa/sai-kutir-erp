@@ -32,6 +32,7 @@ public class BillingController {
     record PreviewRequest(@NotNull Long propertyId, String frequency, LocalDate periodStart, LocalDate billDate) {}
     record TemplateRequest(@NotBlank String template) {}
     record GenerateRequest(List<Long> propertyIds) {}
+    record InterestRequest(@NotBlank String method, BigDecimal ratePct, Integer graceDays, BigDecimal flatFee, BigDecimal minAmount, Boolean onInterest) {}
     record SaveTemplateRequest(@NotBlank String name, String description) {}
 
     static final List<String> CALC_TYPES = List.of("FIXED", "PER_SQFT", "PERCENT_OF_HEAD", "PARKING", "INTEREST", "MANUAL", "PCT_OF_COST", "METERED");
@@ -167,6 +168,43 @@ public class BillingController {
         }
         audit.log("PARKING_SLABS_SAVED", "charge_head", id, Map.of("slabs", slabs.size()));
         return Map.of("slabs", slabs.size());
+    }
+
+    // ------------------------------------------------------------ late-payment interest
+    @GetMapping("/interest")
+    public Map<String, Object> interest() {
+        return jdbc.sql("""
+                select interest_method, interest_rate_pct, grace_days, interest_flat_fee, interest_min_amount, interest_on_interest, due_days,
+                       (select count(*) from charge_heads where society_id = :sid and calc_type = 'INTEREST' and is_active) as interest_heads
+                from society_settings where society_id = :sid""").param("sid", TenantContext.require()).query().singleRow();
+    }
+
+    @PutMapping("/interest")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','CHAIRMAN','SECRETARY','TREASURER')")
+    @Transactional
+    public Map<String, Object> setInterest(@Valid @RequestBody InterestRequest r) {
+        long sid = TenantContext.require();
+        if (!List.of("NONE", "CALENDAR_MONTH", "PER_30_DAYS", "DAILY", "CYCLE", "FLAT").contains(r.method())) throw Rows.bad("Unknown interest method");
+        if (r.ratePct() != null && (r.ratePct().signum() < 0 || r.ratePct().compareTo(new BigDecimal("60")) > 0)) throw Rows.bad("Rate must be between 0 and 60% p.a.");
+        if (r.graceDays() != null && (r.graceDays() < 0 || r.graceDays() > 90)) throw Rows.bad("Grace days must be 0-90");
+        jdbc.sql("""
+                update society_settings set interest_method = :m, interest_rate_pct = coalesce(:r, interest_rate_pct), grace_days = coalesce(:g, grace_days),
+                       interest_flat_fee = coalesce(:f, interest_flat_fee), interest_min_amount = coalesce(:min, interest_min_amount),
+                       interest_on_interest = coalesce(:oi, interest_on_interest)
+                where society_id = :sid""")
+            .param("sid", sid).param("m", r.method()).param("r", r.ratePct()).param("g", r.graceDays()).param("f", r.flatFee())
+            .param("min", r.minAmount()).param("oi", r.onInterest()).update();
+        // Interest posts through an "Interest on arrears" head; create one if the society has none.
+        if (!"NONE".equals(r.method())) jdbc.sql("""
+                insert into charge_heads (society_id, code, name, calc_type, rate_basis, income_account_id, gst_applicable, gst_rate, gst_always, sort_order, is_recurring)
+                select :sid, 'INTEREST', 'Interest on Arrears', 'INTEREST', 'PER_BILL',
+                       coalesce((select id from accounts where society_id = :sid and code = '4300'),
+                                (select id from accounts where society_id = :sid and account_type = 'INCOME' and property_id is null order by code limit 1)),
+                       false, 0, false, 999, true
+                where not exists (select 1 from charge_heads where society_id = :sid and calc_type = 'INTEREST')
+                on conflict (society_id, code) do nothing""").param("sid", sid).update();
+        audit.log("INTEREST_RULES_UPDATED", "society", sid, Map.of("method", r.method()));
+        return interest();
     }
 
     // ------------------------------------------------------------ templates & preview

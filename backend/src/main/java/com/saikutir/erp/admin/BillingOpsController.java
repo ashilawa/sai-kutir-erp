@@ -61,6 +61,7 @@ public class BillingOpsController {
                             Boolean waiveInterest, Boolean skipReminders, @NotBlank String reason) {}
     record ReminderRequest(BigDecimal minAmount, List<Long> propertyIds, String message, Boolean overdueOnly) {}
     record ImportRequest(@NotBlank String csv, Boolean commit, Long bankAccountId) {}
+    record ParkingImportRequest(@NotBlank String csv, Boolean commit, Boolean replace) {}
     record PartyRequest(@NotBlank String name, String phone, String email, String gstin, String address, Boolean active) {}
     record NmItemRequest(@NotBlank String name, @NotNull BigDecimal rate, String unitLabel, @NotNull Long incomeAccountId,
                          BigDecimal gstRate, String hsnSac, Boolean active) {}
@@ -327,11 +328,14 @@ public class BillingOpsController {
     @DeleteMapping("/cycles/{id}")
     @Transactional
     public Map<String, Object> deleteCycle(@PathVariable long id) {
-        long bills = jdbc.sql("select count(*) from bills where society_id = :sid and billing_cycle_id = :id").param("sid", sid()).param("id", id).query(Long.class).single();
-        if (bills > 0) throw Rows.bad("This cycle already has bills; cancel them first");
+        long bills = jdbc.sql("select count(*) from bills where society_id = :sid and billing_cycle_id = :id and status <> 'CANCELLED'").param("sid", sid()).param("id", id).query(Long.class).single();
+        if (bills > 0) throw Rows.bad("This cycle has " + bills + " bill(s) that are not cancelled; cancel them first");
+        // cancelled bills stay in the register (and the ledger) but no longer belong to the cycle
+        jdbc.sql("update bills set billing_cycle_id = null where society_id = :sid and billing_cycle_id = :id and status = 'CANCELLED'").param("sid", sid()).param("id", id).update();
         jdbc.sql("delete from proforma_bills where society_id = :sid and billing_cycle_id = :id").param("sid", sid()).param("id", id).update();
         jdbc.sql("delete from meter_readings where society_id = :sid and billing_cycle_id = :id").param("sid", sid()).param("id", id).update();
         jdbc.sql("delete from billing_cycles where society_id = :sid and id = :id").param("sid", sid()).param("id", id).update();
+        audit.log("BILLING_CYCLE_DELETED", "billing_cycle", id, Map.of());
         return Map.of("status", "deleted");
     }
 
@@ -729,6 +733,110 @@ public class BillingOpsController {
                 from v join properties p on p.society_id = v.society_id and p.id = v.property_id
                 order by p.wing nulls first, p.unit_no, v.vehicle_type, v.seq
                 """.formatted(UNIT, OWNERS)).param("sid", sid()).query().listOfRows();
+    }
+
+    /**
+     * Import vehicles / parking from a CSV with a header row. Recognised columns (any order, case-insensitive):
+     * unit (e.g. Krishna-501) or wing + flat; type (car / two-wheeler / bike / scooter / other); reg no; make / model;
+     * slot; billable (yes / no). A vehicle already on record (same number) is updated or moved to the unit in the file.
+     * With replace, vehicles of the units in the file that are not listed are removed.
+     */
+    @PostMapping("/parking-data/import")
+    @Transactional
+    public Map<String, Object> importParking(@Valid @RequestBody ParkingImportRequest r) {
+        long sid = sid();
+        boolean commit = Boolean.TRUE.equals(r.commit()), replace = Boolean.TRUE.equals(r.replace());
+        List<List<String>> table = OnboardingController.parseCsv(r.csv().strip());
+        if (table.size() < 2) throw Rows.bad("The file needs a header row and at least one vehicle");
+        List<String> head = table.get(0).stream().map(h -> h.trim().toLowerCase().replaceAll("[^a-z0-9]", "")).toList();
+        int cUnit = col(head, "unit", "unitno", "flat", "flatno", "property"), cWing = col(head, "wing", "block", "building", "tower"),
+            cType = col(head, "type", "vehicletype", "vehicle", "category"), cReg = col(head, "regno", "registration", "registrationno", "vehicleno", "vehiclenumber", "number", "reg"),
+            cModel = col(head, "makemodel", "model", "make"), cSlot = col(head, "slot", "parkingslot", "parking", "slotno"), cBill = col(head, "billable", "charge", "chargeable");
+        if (cUnit < 0 || cReg < 0) throw Rows.bad("The header must have at least a unit (or flat) column and a vehicle number column");
+        List<Map<String, Object>> rows = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Map<Long, Set<String>> perUnit = new LinkedHashMap<>();
+        int added = 0, updated = 0, bad = 0, removed = 0;
+        for (int i = 1; i < table.size(); i++) {
+            List<String> c = table.get(i);
+            if (c.stream().allMatch(x -> x.isBlank())) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            String unitText = (cWing >= 0 && !cell(c, cWing).isBlank() ? cell(c, cWing) + "-" : "") + cell(c, cUnit);
+            String reg = cell(c, cReg).toUpperCase().replaceAll("\\s+", " ").trim(), key = reg.replace(" ", "");
+            row.put("line", i + 1); row.put("unit", unitText); row.put("reg_no", reg);
+            try {
+                Long pid = findUnit(unitText);
+                if (pid == null) throw new IllegalArgumentException("Unit not found");
+                if (reg.isEmpty()) throw new IllegalArgumentException("Vehicle number missing");
+                if (!seen.add(key)) throw new IllegalArgumentException("Same vehicle twice in the file");
+                String type = vehicleType(cType >= 0 ? cell(c, cType) : "");
+                String model = cModel >= 0 ? blank(cell(c, cModel)) : null, slot = cSlot >= 0 ? blank(cell(c, cSlot)) : null;
+                String bt = cBill >= 0 ? cell(c, cBill).trim().toLowerCase() : "";
+                boolean billable = !(bt.startsWith("n") || bt.equals("0") || bt.equals("false"));
+                row.put("vehicle_type", type); row.put("make_model", model); row.put("parking_slot", slot); row.put("billable", billable);
+                perUnit.computeIfAbsent(pid, k -> new HashSet<>()).add(key);
+                List<Map<String, Object>> ex = jdbc.sql("""
+                        select v.id, v.property_id, coalesce(p.wing || '-', '') || p.unit_no as unit from vehicles v
+                        join properties p on p.society_id = v.society_id and p.id = v.property_id
+                        where v.society_id = :sid and v.is_active and upper(replace(v.reg_no, ' ', '')) = :k""").param("sid", sid).param("k", key).query().listOfRows();
+                if (ex.isEmpty()) {
+                    row.put("action", "ADD"); added++;
+                    if (commit) jdbc.sql("""
+                            insert into vehicles (society_id, property_id, vehicle_type, reg_no, make_model, parking_slot, is_billable)
+                            values (:sid, :p, :t, :reg, :mm, :slot, :b)""").param("sid", sid).param("p", pid).param("t", type).param("reg", reg)
+                            .param("mm", model).param("slot", slot).param("b", billable).update();
+                } else {
+                    Map<String, Object> old = ex.get(0);
+                    boolean moved = ((Number) old.get("property_id")).longValue() != pid;
+                    row.put("action", moved ? "MOVE" : "UPDATE");
+                    if (moved) row.put("note", "Moved from " + old.get("unit"));
+                    updated++;
+                    if (commit) jdbc.sql("""
+                            update vehicles set property_id = :p, vehicle_type = :t, reg_no = :reg, make_model = coalesce(:mm, make_model),
+                                   parking_slot = coalesce(:slot, parking_slot), is_billable = :b
+                            where society_id = :sid and id = :id""").param("sid", sid).param("id", ((Number) old.get("id")).longValue()).param("p", pid)
+                            .param("t", type).param("reg", reg).param("mm", model).param("slot", slot).param("b", billable).update();
+                }
+            } catch (IllegalArgumentException e) {
+                row.put("action", "ERROR"); row.put("error", e.getMessage()); bad++;
+            }
+            rows.add(row);
+        }
+        if (replace) {
+            for (Map.Entry<Long, Set<String>> u : perUnit.entrySet()) {
+                for (Map<String, Object> v : jdbc.sql("""
+                        select v.id, v.reg_no, v.vehicle_type, coalesce(p.wing || '-', '') || p.unit_no as unit from vehicles v
+                        join properties p on p.society_id = v.society_id and p.id = v.property_id
+                        where v.society_id = :sid and v.property_id = :p and v.is_active""").param("sid", sid).param("p", u.getKey()).query().listOfRows()) {
+                    if (u.getValue().contains(String.valueOf(v.get("reg_no")).toUpperCase().replace(" ", ""))) continue;
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("unit", v.get("unit")); row.put("reg_no", v.get("reg_no")); row.put("vehicle_type", v.get("vehicle_type"));
+                    row.put("action", "REMOVE"); row.put("note", "Not in the file");
+                    rows.add(row); removed++;
+                    if (commit) jdbc.sql("update vehicles set is_active = false where society_id = :sid and id = :id").param("sid", sid).param("id", ((Number) v.get("id")).longValue()).update();
+                }
+            }
+        }
+        if (commit && bad > 0) throw Rows.bad("Fix the " + bad + " row(s) with errors before importing");
+        if (commit) audit.log("PARKING_IMPORTED", "vehicle", null, Map.of("added", added, "updated", updated, "removed", removed));
+        return Map.of("rows", rows, "added", added, "updated", updated, "removed", removed, "errors", bad, "committed", commit);
+    }
+
+    private static int col(List<String> head, String... names) {
+        for (String n : names) { int i = head.indexOf(n); if (i >= 0) return i; }
+        return -1;
+    }
+
+    private static String cell(List<String> row, int i) {
+        return i >= 0 && i < row.size() ? row.get(i).trim() : "";
+    }
+
+    private static String vehicleType(String t) {
+        String x = t.toLowerCase().replaceAll("[^a-z0-9]", "");
+        if (x.isEmpty() || x.contains("car") || x.startsWith("4") || x.contains("four") || x.contains("suv") || x.contains("jeep")) return "CAR";
+        if (x.startsWith("2") || x.contains("two") || x.contains("bike") || x.contains("scoot") || x.contains("motor") || x.contains("cycle") && !x.contains("bicycle")) return "TWO_WHEELER";
+        if (x.equals("other") || x.contains("bicycle") || x.contains("ev")) return "OTHER";
+        throw new IllegalArgumentException("Unknown vehicle type \"" + t + "\" (use car / two-wheeler / other)");
     }
 
     // ================================================================ non-member billing

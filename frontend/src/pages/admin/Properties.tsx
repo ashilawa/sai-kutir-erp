@@ -2,7 +2,7 @@ import { Autocomplete, Button, Chip, MenuItem, Stack, TextField, Typography } fr
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChangeEvent, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, errMsg, money, Row } from '../../api';
+import { api, dateStr, errMsg, money, Row } from '../../api';
 import { useAuth, WRITE_ROLES } from '../../auth';
 import { FormDialog, PageHeader, pretty, useToast } from '../../components/common';
 import { CATEGORY_COLOR } from '../../components/StructureEditors';
@@ -87,7 +87,7 @@ export default function Properties() {
         columns={[
           { key: 'unit', label: 'Unit', render: (r) => <b>{r.wing ? `${r.wing}-` : ''}{r.unit_no}</b> },
           { key: 'property_type', label: 'Type', render: (r) => <Chip size="small" variant="outlined" color={CATEGORY_COLOR[r.category] ?? 'default'} label={r.unit_type_name ?? r.property_type} /> },
-          { key: 'occupancy', label: 'Occupancy', render: (r) => (r.occupancy ? pretty(r.occupancy) : '—') },
+          { key: 'occupancy', label: 'Occupancy', render: (r) => (r.occupancy === 'TENANTED' ? `Rented${r.let_out_from ? ` · since ${dateStr(r.let_out_from)}` : ''}` : r.occupancy ? pretty(r.occupancy) : '—') },
           { key: 'area_sqft', label: 'Area (sq ft)', align: 'right' },
           { key: 'owners', label: 'Owner(s)', render: (r) => r.bill_to_name ? <span>{r.owners ? `${r.owners} · ` : ''}<i>Bill to: {r.bill_to_name}</i></span> : (r.owners ?? '—') },
           { key: 'vehicles', label: 'Vehicles', align: 'right', render: (r) => (Number(r.vehicles ?? 0) || '—') },

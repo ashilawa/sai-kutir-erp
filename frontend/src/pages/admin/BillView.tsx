@@ -1,7 +1,7 @@
-import { Box, Button, Chip, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, GlobalStyles, Stack, Typography } from '@mui/material';
 import PrintRoundedIcon from '@mui/icons-material/PrintRounded';
 import { useQuery } from '@tanstack/react-query';
-import { ReactNode } from 'react';
+import { ReactNode, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, dateStr, Row } from '../../api';
 import { PageHeader } from '../../components/common';
@@ -34,8 +34,62 @@ export function inWords(value: unknown): string {
 const inr = (v: unknown) => Number(v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qtyText = (it: Row) => (Number(it.quantity) > 1 && !it.basis ? ` (${Number(it.quantity)} months)` : '');
 
+/** Compact layout so a bill fits one A4 page. Also applied on screen under body.print-preview (used to check the fit). */
+const compact = (p: string) => `
+${p} .bill-doc { max-width: 100% !important; border: none !important; box-shadow: none !important; border-radius: 0 !important; }
+${p} .bd-head { padding: 10px 18px !important; }
+${p} .bd-head .MuiTypography-root { font-size: 10px !important; line-height: 1.35 !important; }
+${p} .bd-head .bd-title { font-size: 17px !important; }
+${p} .bd-head .bd-no { font-size: 14px !important; }
+${p} .bd-head img { width: 46px !important; height: 46px !important; }
+${p} .bd-body { padding: 10px 18px 6px !important; }
+${p} .bd-body .MuiTypography-root, ${p} .bd-body div { font-size: 10.5px; line-height: 1.35; }
+${p} .bd-sec { margin-top: 8px !important; margin-bottom: 8px !important; gap: 14px !important; }
+${p} .bd-table { margin-bottom: 6px !important; }
+${p} .bd-table td, ${p} .bd-table th { padding: 2.5px 6px !important; font-size: 10.5px !important; }
+${p} .bd-table th { font-size: 9px !important; }
+${p} .bd-basis { font-size: 8.5px !important; line-height: 1.2 !important; }
+${p} .bd-totals .MuiStack-root { padding-top: 2px !important; padding-bottom: 2px !important; font-size: 10.5px !important; }
+${p} .bd-notes, ${p} .bd-notes li, ${p} .bd-notes div { font-size: 9px !important; line-height: 1.3 !important; }
+${p} .bd-notes li { margin-bottom: 1px !important; }
+${p} .bd-sign { margin-top: 10px !important; }
+${p} .bd-foot { margin-top: 6px !important; font-size: 8.5px !important; }
+`;
+const PRINT_CSS = `
+@media print {
+  @page { size: A4 portrait; margin: 8mm; }
+  html, body { background: #fff !important; }
+  main { padding: 0 !important; max-width: none !important; }
+  .bill-doc { break-inside: avoid; page-break-inside: avoid; }
+  ${compact('')}
+}
+${compact('body.print-preview')}
+body.print-preview .bill-doc { width: 733px !important; max-width: none !important; }
+`;
+
+/** Before printing, shrink the bill if it is taller than one A4 page (printable area ≈ 733 × 1062 px at 8 mm margins). */
+export function useFitToPage() {
+  useEffect(() => {
+    const before = () => {
+      const d = document.querySelector<HTMLElement>('.bill-doc');
+      if (!d) return;
+      d.style.zoom = '';
+      document.body.classList.add('print-preview');
+      const h = d.getBoundingClientRect().height;
+      document.body.classList.remove('print-preview');
+      const z = Math.min(1, 1050 / h);
+      if (z < 1) d.style.zoom = String(Math.max(0.6, z));
+    };
+    const after = () => { const d = document.querySelector<HTMLElement>('.bill-doc'); if (d) d.style.zoom = ''; };
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => { window.removeEventListener('beforeprint', before); window.removeEventListener('afterprint', after); };
+  }, []);
+}
+
 /** Printable bill / tax invoice. Shared by the admin bill page and the member portal. */
 export function BillDocument({ bill }: { bill: Row }) {
+  useFitToPage();
   const brand = bill.brand_color || '#3949ab';
   const items = (bill.items ?? []) as Row[];
   const cgst = Number(bill.cgst), sgst = Number(bill.sgst);
@@ -71,20 +125,22 @@ export function BillDocument({ bill }: { bill: Row }) {
   );
 
   return (
+    <>
+    <GlobalStyles styles={PRINT_CSS} />
     <Box className="bill-doc" sx={{
       bgcolor: '#fff', color: '#1f2433', maxWidth: 880, mx: 'auto', borderRadius: 3, overflow: 'hidden',
       boxShadow: '0 4px 24px rgba(20,24,40,.08)', border: '1px solid #e6e8ef',
       '@media print': { boxShadow: 'none', border: 'none', borderRadius: 0, maxWidth: '100%' },
     }}>
       {/* Header band */}
-      <Box sx={{ px: 4, py: 3, color: '#fff', background: `linear-gradient(120deg, ${brand}, ${brand}cc)`, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
+      <Box className="bd-head" sx={{ px: 4, py: 3, color: '#fff', background: `linear-gradient(120deg, ${brand}, ${brand}cc)`, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2}>
           <Stack direction="row" spacing={2} alignItems="flex-start">
           <Box sx={{ bgcolor: '#fff', borderRadius: 2, p: 0.5, display: 'flex', flexShrink: 0 }}>
             <SocietyLogo societyId={bill.society_id} version={bill.logo_version} size={56} name={bill.society_name} />
           </Box>
           <Box>
-            <Typography sx={{ fontSize: 22, fontWeight: 800, lineHeight: 1.2 }}>{bill.society_name}</Typography>
+            <Typography className="bd-title" sx={{ fontSize: 22, fontWeight: 800, lineHeight: 1.2 }}>{bill.society_name}</Typography>
             {bill.registration_no && <Typography sx={{ fontSize: 12.5, opacity: 0.9 }}>Regn. No. {bill.registration_no}</Typography>}
             {address && <Typography sx={{ fontSize: 12.5, opacity: 0.9, maxWidth: 460 }}>{address}</Typography>}
             <Typography sx={{ fontSize: 12.5, opacity: 0.9 }}>
@@ -94,16 +150,16 @@ export function BillDocument({ bill }: { bill: Row }) {
           </Stack>
           <Box sx={{ textAlign: { sm: 'right' } }}>
             <Typography sx={{ fontSize: 13, letterSpacing: 2, textTransform: 'uppercase', opacity: 0.85 }}>{hasGst ? 'Tax Invoice' : 'Maintenance Bill'}</Typography>
-            <Typography sx={{ fontSize: 20, fontWeight: 800 }}>{bill.bill_no}</Typography>
+            <Typography className="bd-no" sx={{ fontSize: 20, fontWeight: 800 }}>{bill.bill_no}</Typography>
             <Chip size="small" label={bill.status === 'PAID' ? 'PAID' : bill.status === 'PARTIAL' ? 'PART PAID' : bill.status === 'CANCELLED' ? 'CANCELLED' : 'DUE'}
               sx={{ mt: 0.5, bgcolor: 'rgba(255,255,255,.2)', color: '#fff', fontWeight: 700 }} />
           </Box>
         </Stack>
       </Box>
 
-      <Box sx={{ px: 4, py: 3 }}>
+      <Box className="bd-body" sx={{ px: 4, py: 3 }}>
         {/* Bill-to and bill info */}
-        <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, mb: 3 }}>
+        <Box className="bd-sec" sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, mb: 3 }}>
           <Box>
             <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.6, mb: 0.75 }}>Billed to</Typography>
             <Typography sx={{ fontWeight: 700, fontSize: 15 }}>{bill.owner_names || '—'}</Typography>
@@ -120,7 +176,7 @@ export function BillDocument({ bill }: { bill: Row }) {
         </Box>
 
         {/* Lines */}
-        <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', mb: 2 }}>
+        <Box component="table" className="bd-table" sx={{ width: '100%', borderCollapse: 'collapse', mb: 2 }}>
           <thead>
             <tr>
               <Box component="th" sx={{ ...head, width: 36, textAlign: 'left' }}>#</Box>
@@ -136,7 +192,7 @@ export function BillDocument({ bill }: { bill: Row }) {
                 <Box component="td" sx={{ ...cell, color: '#6b7280' }}>{i + 1}</Box>
                 <Box component="td" sx={cell}>
                   <Box sx={{ fontWeight: 600 }}>{it.description}{qtyText(it)}</Box>
-                  {it.basis && <Box sx={{ fontSize: 11.5, color: '#6b7280' }}>{it.basis}</Box>}
+                  {it.basis && <Box className="bd-basis" sx={{ fontSize: 11.5, color: '#6b7280' }}>{it.basis}</Box>}
                 </Box>
                 {split && <Box component="td" sx={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: isTaxable(it) ? 'inherit' : '#c0c4ce' }}>{isTaxable(it) ? inr(it.amount) : '—'}</Box>}
                 {split && <Box component="td" sx={{ ...cell, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: !isTaxable(it) ? 'inherit' : '#c0c4ce' }}>{!isTaxable(it) ? inr(it.amount) : '—'}</Box>}
@@ -165,7 +221,7 @@ export function BillDocument({ bill }: { bill: Row }) {
         </Box>
 
         {/* Totals */}
-        <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', sm: '1.2fr 1fr' }, alignItems: 'start' }}>
+        <Box className="bd-sec bd-totals" sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', sm: '1.2fr 1fr' }, alignItems: 'start' }}>
           <Box>
             <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.6 }}>Amount payable in words</Typography>
             <Typography sx={{ fontSize: 13.5, fontWeight: 600, mb: 2 }}>{payable < 0 ? 'Nil — advance held: ' : ''}{inWords(Math.abs(payable))}</Typography>
@@ -199,7 +255,7 @@ export function BillDocument({ bill }: { bill: Row }) {
         </Box>
 
         {/* Payment & notes */}
-        <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, mt: 3 }}>
+        <Box className="bd-sec bd-notes" sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, mt: 3 }}>
           <Box sx={{ fontSize: 12.5 }}>
             <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.6, mb: 0.5 }}>Notes</Typography>
             <Box component="ol" sx={{ m: 0, pl: 2.25, color: '#444b5c', '& li': { mb: 0.4 } }}>
@@ -225,18 +281,19 @@ export function BillDocument({ bill }: { bill: Row }) {
                 <Box sx={{ color: '#6b7280' }}>Or pay online from the resident app.</Box>
               </Box>
             )}
-            <Box sx={{ mt: 3, textAlign: 'right', color: '#444b5c' }}>
+            <Box className="bd-sign" sx={{ mt: 3, textAlign: 'right', color: '#444b5c' }}>
               <Box sx={{ fontWeight: 700 }}>For {bill.society_name}</Box>
             </Box>
           </Box>
         </Box>
-        <Typography sx={{ mt: 3, fontSize: 11, color: '#9aa0ad', textAlign: 'center' }}>This is a computer generated invoice, hence signature is not required.</Typography>
+        <Typography className="bd-foot" sx={{ mt: 3, fontSize: 11, color: '#9aa0ad', textAlign: 'center' }}>This is a computer generated invoice, hence signature is not required.</Typography>
         <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="center" sx={{ mt: 1, opacity: 0.75 }}>
           <GrihaSetuMark size={14} />
           <Typography sx={{ fontSize: 10.5, color: '#9aa0ad' }}>Generated with GrihaSetu</Typography>
         </Stack>
       </Box>
     </Box>
+    </>
   );
 }
 
@@ -250,6 +307,13 @@ export default function BillView() {
         <PageHeader title={data ? `Bill ${data.bill_no}` : 'Bill'}
           actions={<><Button onClick={() => nav(-1)}>Back</Button><Button variant="contained" startIcon={<PrintRoundedIcon />} onClick={() => window.print()}>Print / Save PDF</Button></>} />
       </Box>
+      {data?.bank && !data.bank.account_number && (
+        <Alert className="no-print" severity="warning" sx={{ mb: 2, maxWidth: 880, mx: 'auto' }}
+          action={<Button color="inherit" size="small" onClick={() => nav('/admin/billing/notes')}>Add it</Button>}>
+          The society's bank account number has not been entered, so bills show only the bank name, IFSC and branch.
+          Add it under Billing → Billing notes → Bank details.
+        </Alert>
+      )}
       {data ? <BillDocument bill={data} /> : <Typography>Loading…</Typography>}
     </>
   );

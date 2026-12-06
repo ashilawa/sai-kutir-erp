@@ -1,4 +1,5 @@
-import { Alert, Autocomplete, Box, Button, Checkbox, FormControlLabel, LinearProgress, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Autocomplete, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, LinearProgress, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
@@ -302,6 +303,8 @@ export function ParkingData() {
   const q = useQuery({ queryKey: ['parking-data'], queryFn: () => api.get<Row[]>('/admin/billing/parking-data').then((r) => r.data) });
   const [type, setType] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [importing, setImporting] = useState(false);
+  const { canWrite } = usePerms();
   const all = q.data ?? [];
   const rows = all.filter((v) => (type === 'ALL' || v.vehicle_type === type) && (!search || `${v.unit} ${v.reg_no ?? ''} ${v.owner_names ?? ''} ${v.parking_slot ?? ''}`.toLowerCase().includes(search.toLowerCase())));
   const monthly = all.reduce((a, v) => a + (v.is_billable ? Number(v.slab_rate ?? 0) : 0), 0);
@@ -313,7 +316,9 @@ export function ParkingData() {
         <MiniStat label="Billable" value={all.filter((v) => v.is_billable).length} color="#7b1fa2" onClick={() => setType('ALL')} active={type === 'ALL'} />
         <MiniStat label="Parking per month" value={money(monthly)} color="#ef6c00" sub="At current slab rates" />
       </StatGrid>
+      {importing && <ParkingImport onClose={() => { setImporting(false); q.refetch(); }} />}
       <Panel actions={<><SearchField value={search} onChange={setSearch} placeholder="Unit, number or slot" />
+        {canWrite && <Button variant="contained" startIcon={<UploadFileRoundedIcon />} onClick={() => setImporting(true)}>Import parking</Button>}
         <Button startIcon={<DownloadRoundedIcon />} onClick={() => downloadCsv('parking.csv', [{ key: 'unit', label: 'Unit' }, { key: 'owner_names', label: 'Owner' }, { key: 'vehicle_type', label: 'Type' }, { key: 'reg_no', label: 'Reg no' }, { key: 'parking_slot', label: 'Slot' }, { key: 'billing_seq', label: 'Vehicle #' }, { key: 'slab_rate', label: 'Rate' }], rows)}>Export</Button></>}
         title="Vehicles & parking charges" subtitle="The 1st, 2nd, 3rd vehicle of each type per unit is charged at its slab rate (set under Charge heads → Parking)">
         <DataTable rows={q.isLoading ? undefined : rows} pageSize={25} onRowClick={(v) => nav(`/admin/properties/${v.property_id}`)} empty="No vehicles registered."
@@ -328,5 +333,65 @@ export function ParkingData() {
           ]} />
       </Panel>
     </>
+  );
+}
+
+// ================================================================ parking import (CSV)
+function ParkingImport({ onClose }: { onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useRefresh();
+  const [csv, setCsv] = useState('');
+  const [replace, setReplace] = useState(false);
+  const [result, setResult] = useState<Row | null>(null);
+  const run = useMutation({
+    mutationFn: (commit: boolean) => api.post<Row>('/admin/billing/parking-data/import', { csv, commit, replace }).then((r) => r.data),
+    onSuccess: (d) => {
+      setResult(d);
+      if (d.committed) { toast.ok(`Parking updated: ${d.added} added, ${d.updated} updated, ${d.removed} removed`); refresh(); onClose(); }
+    },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  const file = (f?: File) => { if (f) f.text().then((t) => { setCsv(t); setResult(null); }); };
+  const sample = 'unit,type,reg_no,make_model,slot,billable\nA-101,Car,MH 01 AB 1234,Swift,P-12,yes\nA-101,Two-wheeler,MH 01 CD 5678,Activa,,yes\nB-202,Car,MH 02 EF 9012,,P-30,no';
+  const ACTION: Record<string, string> = { ADD: '#2e7d32', UPDATE: '#1565c0', MOVE: '#6a1b9a', REMOVE: '#ef6c00', ERROR: '#c62828' };
+  return (
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>Import parking data</DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Typography variant="body2" color="text.secondary">
+            CSV with a header row: <b>unit</b> (e.g. Krishna-501, or separate <b>wing</b> + <b>flat</b> columns), <b>type</b> (car / two-wheeler / other),
+            <b> reg_no</b>, and optionally <b>make_model</b>, <b>slot</b>, <b>billable</b> (yes / no). Tip: <i>Export</i> on this page gives a file in this format —
+            edit it and import it back. A vehicle number already on record is updated (or moved to the unit in the file).
+          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
+            <Button variant="outlined" component="label" startIcon={<UploadFileRoundedIcon />}>Choose CSV<input hidden type="file" accept=".csv,text/csv" onChange={(e) => file(e.target.files?.[0])} /></Button>
+            <Button startIcon={<DownloadRoundedIcon />} onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([sample], { type: 'text/csv' })); a.download = 'parking-template.csv'; a.click(); }}>Template</Button>
+            <FormControlLabel control={<Checkbox checked={replace} onChange={(e) => { setReplace(e.target.checked); setResult(null); }} />}
+              label="Remove vehicles of these units that are not in the file" />
+          </Stack>
+          <TextField multiline minRows={4} maxRows={10} label="…or paste CSV here" value={csv} onChange={(e) => { setCsv(e.target.value); setResult(null); }} sx={{ '& textarea': { fontFamily: 'monospace', fontSize: 13 } }} />
+          {result && (
+            <>
+              <Alert severity={result.errors ? 'error' : 'success'}>
+                {result.added} to add · {result.updated} to update · {result.removed} to remove{result.errors ? ` · ${result.errors} row(s) with errors — fix them and preview again` : ''}
+              </Alert>
+              <DataTable rows={(result.rows as Row[]).map((r, i) => ({ ...r, id: i }))} dense pageSize={10} accent={(r) => ACTION[r.action] ?? '#90a4ae'}
+                columns={[
+                  { key: 'unit', label: 'Unit', render: (r) => <b>{r.unit}</b> },
+                  { key: 'reg_no', label: 'Vehicle', render: (r) => <Box><Typography variant="body2" fontWeight={600}>{r.reg_no || '—'}</Typography><Typography variant="caption" color="text.secondary">{r.vehicle_type === 'TWO_WHEELER' ? 'Two-wheeler' : r.vehicle_type === 'CAR' ? 'Car' : r.vehicle_type ? 'Other' : ''}{r.make_model ? ` · ${r.make_model}` : ''}</Typography></Box> },
+                  { key: 'parking_slot', label: 'Slot', hide: 'sm' },
+                  { key: 'action', label: 'Result', render: (r) => <Typography variant="body2" fontWeight={700} sx={{ color: ACTION[r.action] }}>{r.action === 'ERROR' ? r.error : `${r.action.charAt(0)}${r.action.slice(1).toLowerCase()}${r.note ? ` · ${r.note}` : ''}`}</Typography> },
+                ]} />
+            </>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Close</Button>
+        <Button variant="outlined" disabled={!csv.trim() || run.isPending} onClick={() => run.mutate(false)}>Preview</Button>
+        <Button variant="contained" disabled={!result || result.errors > 0 || run.isPending} onClick={() => run.mutate(true)}>Import</Button>
+      </DialogActions>
+    </Dialog>
   );
 }

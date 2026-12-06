@@ -93,90 +93,6 @@ export function Schemes() {
   );
 }
 
-// ================================================================ sinking / repair fund (construction cost)
-export function FundRules() {
-  const toast = useToast();
-  const refresh = useRefresh();
-  const { committee } = usePerms();
-  const q = useQuery({ queryKey: ['billing-cost'], queryFn: () => api.get<Row>('/admin/billing/cost-settings').then((r) => r.data) });
-  const heads = useHeads();
-  const [society, setSociety] = useState('');
-  const [types, setTypes] = useState<Record<string, string>>({});
-  const [unitEdit, setUnitEdit] = useState<Row | null>(null);
-  const [unitCost, setUnitCost] = useState('');
-  const [search, setSearch] = useState('');
-  useEffect(() => {
-    if (!q.data) return;
-    setSociety(q.data.societyCostPerSqft == null ? '' : String(Number(q.data.societyCostPerSqft)));
-    setTypes(Object.fromEntries((q.data.unitTypes ?? []).map((t: Row) => [t.code, t.construction_cost_per_sqft == null ? '' : String(Number(t.construction_cost_per_sqft))])));
-  }, [q.data]);
-  const save = useMutation({
-    mutationFn: () => api.put('/admin/billing/cost-settings', {
-      societyCostPerSqft: society === '' ? null : Number(society),
-      unitTypes: Object.entries(types).map(([code, v]) => ({ code, costPerSqft: v === '' ? null : Number(v) })),
-    }),
-    onSuccess: () => { toast.ok('Construction cost saved'); q.refetch(); refresh(); },
-    onError: (e) => toast.fail(errMsg(e)),
-  });
-  const saveUnit = useMutation({
-    mutationFn: () => api.put(`/admin/billing/units/${unitEdit!.id}/construction-cost`, { cost: unitCost === '' ? null : Number(unitCost) }),
-    onSuccess: () => { toast.ok('Unit cost saved'); setUnitEdit(null); q.refetch(); },
-    onError: (e) => toast.fail(errMsg(e)),
-  });
-  const fundHeads = (heads.data ?? []).filter((h) => h.calc_type === 'PCT_OF_COST');
-  const units = (q.data?.units ?? []).filter((u: Row) => !search || String(u.unit).toLowerCase().includes(search.toLowerCase()));
-
-  return (
-    <>
-      <Hint icon={<InfoOutlinedIcon fontSize="small" />} color="#5e35b1">
-        Under the model bye-laws the <b>sinking fund</b> is at least <b>0.25% p.a.</b> and the <b>repairs & maintenance fund</b> at least <b>0.75% p.a.</b> of each flat's
-        construction cost (land excluded). Set the cost here, then set those charge heads to <b>“% p.a. of construction cost”</b> with the rate you want (e.g. 0.30%) and the
-        legal minimum (0.25 / 0.75). A cycle bills the yearly amount pro-rata (¼ for a quarter, 1/12 for a month).
-      </Hint>
-      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
-        <Panel title="Construction cost per sq ft" subtitle="Unit cost = carpet/built-up area × rate. A unit's own cost overrides this."
-          actions={committee && <Button variant="contained" onClick={() => save.mutate()} disabled={save.isPending}>Save</Button>}>
-          <Stack spacing={2}>
-            <TextField label="Society default (₹ per sq ft)" type="number" value={society} onChange={(e) => setSociety(e.target.value)} disabled={!committee} />
-            {(q.data?.unitTypes ?? []).map((t: Row) => (
-              <TextField key={t.code} size="small" label={`${t.name} (${t.unit_count} units) — ₹ per sq ft`} type="number" value={types[t.code] ?? ''} placeholder="Uses society default"
-                onChange={(e) => setTypes({ ...types, [t.code]: e.target.value })} disabled={!committee} InputLabelProps={{ shrink: true }} />
-            ))}
-          </Stack>
-        </Panel>
-        <Panel title="Fund charge heads" subtitle="Heads calculated as % p.a. of construction cost">
-          {fundHeads.length === 0 ? (
-            <Alert severity="warning">No charge head uses “% p.a. of construction cost” yet. Open <b>Charge heads & rates</b>, edit Sinking Fund and Repair Fund and
-              change “How is it calculated?” — then set the rate with “Change %”.</Alert>
-          ) : fundHeads.map((h) => (
-            <Box key={h.id} sx={{ p: 1.5, mb: 1, borderRadius: 2, border: '1px solid', borderColor: 'divider' }}>
-              <Stack direction="row" justifyContent="space-between"><Typography fontWeight={700}>{h.name}</Typography>
-                {h.min_rate != null && <Chip size="small" color="secondary" label={`min ${Number(h.min_rate)}% p.a.`} />}</Stack>
-              <Typography variant="body2" color="text.secondary">{h.scheme_name ? `${h.scheme_name} only` : 'All units'}</Typography>
-            </Box>
-          ))}
-          <Typography variant="caption" color="text.secondary">Example: flat of 650 sq ft × ₹2,500 = ₹16,25,000 cost → sinking fund 0.25% = ₹4,062.50 a year (₹1,015.63 a quarter).</Typography>
-        </Panel>
-      </Box>
-      <Panel title="Construction cost by unit" subtitle="Click a unit to enter its actual cost (e.g. from the agreement); blank uses area × rate"
-        actions={<SearchField value={search} onChange={setSearch} placeholder="Find unit" />}>
-        <DataTable rows={units} dense pageSize={15} onRowClick={committee ? (u) => { setUnitEdit(u); setUnitCost(u.construction_cost == null ? '' : String(Number(u.construction_cost))); } : undefined}
-          columns={[
-            { key: 'unit', label: 'Unit', render: (u) => <b>{u.unit}</b> },
-            { key: 'area_sqft', label: 'Area (sq ft)', align: 'right', render: (u) => (u.area_sqft ? Number(u.area_sqft) : '—') },
-            { key: 'construction_cost', label: 'Own cost', align: 'right', hide: 'sm', render: (u) => (u.construction_cost ? money(u.construction_cost) : '—') },
-            { key: 'effective_cost', label: 'Cost used', align: 'right', render: (u) => (u.effective_cost ? <b>{money(u.effective_cost)}</b> : <Typography variant="caption" color="warning.main">Not set</Typography>) },
-            { key: 'sf', label: '0.25% p.a.', align: 'right', hide: 'md', render: (u) => (u.effective_cost ? money(Number(u.effective_cost) * 0.0025) : '—') },
-            { key: 'rf', label: '0.75% p.a.', align: 'right', hide: 'md', render: (u) => (u.effective_cost ? money(Number(u.effective_cost) * 0.0075) : '—') },
-          ]} />
-      </Panel>
-      <FormDialog open={!!unitEdit} title={`Construction cost — ${unitEdit?.unit ?? ''}`} onClose={() => setUnitEdit(null)} onSubmit={() => saveUnit.mutate()} busy={saveUnit.isPending}>
-        <TextField label="Construction cost of this unit (₹, excluding land)" type="number" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} helperText="Leave blank to use area × rate per sq ft." />
-      </FormDialog>
-    </>
-  );
-}
-
 // ================================================================ notes
 export function Notes() {
   const toast = useToast();
@@ -381,6 +297,105 @@ export function MeterReading() {
             ]} />
         )}
       </Panel>
+    </>
+  );
+}
+
+// ================================================================ late-payment interest
+const METHODS: { value: string; label: string; help: string }[] = [
+  { value: 'CALENDAR_MONTH', label: 'Per calendar month late', help: 'Paid after the due date but in the same month = 1 month; next month = 2 months; and so on. Each month counts once.' },
+  { value: 'PER_30_DAYS', label: 'Per 30 days late (started)', help: '1–30 days late = 1 month, 31–60 days = 2 months …, counted from the day after the due date.' },
+  { value: 'DAILY', label: 'Daily (exact days late)', help: 'Simple interest for the exact number of days paid late: amount × rate × days ÷ 365.' },
+  { value: 'CYCLE', label: 'On overdue balance at each bill', help: 'Whatever is overdue on the next bill date is charged rate × months in that bill (e.g. 3 for a quarterly bill).' },
+  { value: 'FLAT', label: 'Flat late fee', help: 'A fixed amount for each bill still unpaid after its due date, charged on the next bill.' },
+  { value: 'NONE', label: 'No interest', help: 'Late payments are not charged.' },
+];
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const fmt = (d: Date) => d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+/** Months / days of interest for one payment date — mirrors the server's late_interest() rules. */
+function lateUnits(method: string, due: Date, grace: number, paid: Date): number {
+  const late = addDays(due, grace + 1);
+  if (paid < late) return 0;
+  if (method === 'CALENDAR_MONTH') return (paid.getFullYear() - late.getFullYear()) * 12 + paid.getMonth() - late.getMonth() + 1;
+  if (method === 'PER_30_DAYS') return Math.floor((paid.getTime() - late.getTime()) / 86400000 / 30) + 1;
+  if (method === 'DAILY') return Math.round((paid.getTime() - late.getTime()) / 86400000) + 1;
+  return 1;
+}
+
+export function Interest() {
+  const toast = useToast();
+  const { committee } = usePerms();
+  const q = useQuery({ queryKey: ['interest-rules'], queryFn: () => api.get<Row>('/admin/billing/interest').then((r) => r.data) });
+  const [f, setF] = useState({ method: 'CALENDAR_MONTH', ratePct: '12', graceDays: '0', flatFee: '0', minAmount: '0', onInterest: false });
+  useEffect(() => { if (q.data) setF({ method: q.data.interest_method, ratePct: String(Number(q.data.interest_rate_pct)), graceDays: String(q.data.grace_days), flatFee: String(Number(q.data.interest_flat_fee)), minAmount: String(Number(q.data.interest_min_amount)), onInterest: !!q.data.interest_on_interest }); }, [q.data]);
+  const save = useMutation({
+    mutationFn: () => api.put('/admin/billing/interest', { method: f.method, ratePct: Number(f.ratePct), graceDays: Number(f.graceDays), flatFee: Number(f.flatFee), minAmount: Number(f.minAmount), onInterest: f.onInterest }),
+    onSuccess: () => { toast.ok('Interest rules saved — they apply to bills generated from now on'); q.refetch(); },
+    onError: (e) => toast.fail(errMsg(e)),
+  });
+  // Worked example: bill on 1 Jan, due 15 Feb (or the society's due days), ₹10,000 outstanding.
+  const [amt, setAmt] = useState('10000');
+  const year = new Date().getFullYear() + 1;
+  const billDate = new Date(year, 0, 1);
+  const due = addDays(billDate, Number(q.data?.due_days ?? 45));
+  const grace = Number(f.graceDays || 0);
+  const rate = Number(f.ratePct || 0);
+  const samples = [addDays(due, grace), addDays(due, grace + 1), new Date(due.getFullYear(), due.getMonth() + 1, 0), new Date(due.getFullYear(), due.getMonth() + 1, 1),
+    new Date(due.getFullYear(), due.getMonth() + 2, 0), new Date(due.getFullYear(), due.getMonth() + 2, 1), new Date(due.getFullYear(), due.getMonth() + 3, 10)]
+    .filter((d, i, a) => a.findIndex((x) => x.getTime() === d.getTime()) === i).sort((a, b) => a.getTime() - b.getTime());
+  const charge = (paid: Date) => {
+    const n = lateUnits(f.method, due, grace, paid);
+    if (!n || f.method === 'NONE') return { n: 0, text: 'No interest', v: 0 };
+    if (f.method === 'FLAT') return { n: 1, text: 'Late fee', v: Number(f.flatFee) };
+    if (f.method === 'CYCLE') return { n: 3, text: 'Overdue on next bill × 3 months', v: Math.round(Number(amt) * rate / 100 * 3 / 12) };
+    if (f.method === 'DAILY') return { n, text: `${n} day${n > 1 ? 's' : ''}`, v: Math.round(Number(amt) * rate / 36500 * n) };
+    return { n, text: `${n} month${n > 1 ? 's' : ''}`, v: Math.round(Number(amt) * rate / 1200 * n) };
+  };
+  const m = METHODS.find((x) => x.value === f.method);
+  return (
+    <>
+      <Hint icon={<InfoOutlinedIcon fontSize="small" />} color="#5e35b1">
+        Interest on late payment is added to the <b>next bill</b> as “Interest on Arrears”. Each month (or day) of delay is charged only once.
+        Changes apply to bills generated after you save; bills already posted are not changed.
+      </Hint>
+      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.1fr) minmax(0, 1fr)' } }}>
+        <Panel title="How interest is worked out" actions={committee && <Button variant="contained" onClick={() => save.mutate()} disabled={save.isPending || !q.data}>Save interest rules</Button>}>
+          <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, mb: 2 }}>
+            {METHODS.map((x) => (
+              <Box key={x.value} onClick={() => committee && setF({ ...f, method: x.value })} sx={{
+                p: 1.5, borderRadius: 2, border: '2px solid', cursor: committee ? 'pointer' : 'default',
+                borderColor: f.method === x.value ? 'primary.main' : 'divider', bgcolor: f.method === x.value ? 'action.selected' : 'transparent' }}>
+                <Typography variant="body2" fontWeight={750}>{x.label}</Typography>
+                <Typography variant="caption" color="text.secondary">{x.help}</Typography>
+              </Box>
+            ))}
+          </Box>
+          {f.method !== 'NONE' && (
+            <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, 1fr)' } }}>
+              {f.method === 'FLAT'
+                ? <TextField size="small" label="Late fee per bill (₹)" type="number" value={f.flatFee} onChange={(e) => setF({ ...f, flatFee: e.target.value })} disabled={!committee} />
+                : <TextField size="small" label="Interest rate (% p.a.)" type="number" value={f.ratePct} onChange={(e) => setF({ ...f, ratePct: e.target.value })} disabled={!committee}
+                    helperText={`= ${(Number(f.ratePct || 0) / 12).toFixed(2)}% per month`} />}
+              <TextField size="small" label="Grace days after due date" type="number" value={f.graceDays} onChange={(e) => setF({ ...f, graceDays: e.target.value })} disabled={!committee} helperText="0 = interest from the next day" />
+              <TextField size="small" label="Ignore interest below (₹)" type="number" value={f.minAmount} onChange={(e) => setF({ ...f, minAmount: e.target.value })} disabled={!committee} helperText=" " />
+              {f.method !== 'FLAT' && <FormControlLabel sx={{ gridColumn: '1 / -1' }} control={<Checkbox checked={f.onInterest} disabled={!committee} onChange={(e) => setF({ ...f, onInterest: e.target.checked })} />}
+                label={<Typography variant="body2">Also charge interest on unpaid interest (compound). Usually off — bye-laws allow simple interest only.</Typography>} />}
+            </Box>
+          )}
+          {Number(q.data?.interest_heads ?? 1) === 0 && f.method !== 'NONE' && <Alert severity="info" sx={{ mt: 2 }}>An “Interest on Arrears” charge head will be created when you save.</Alert>}
+        </Panel>
+        <Panel title="Worked example" subtitle={`Bill dated ${fmt(billDate)}, due ${fmt(due)}${grace ? ` (+${grace} grace days)` : ''} · ${m?.label}`}>
+          <TextField size="small" label="Amount unpaid (₹)" type="number" value={amt} onChange={(e) => setAmt(e.target.value)} sx={{ mb: 1.5, width: 200 }} />
+          <DataTable dense rows={samples.map((d) => ({ d, ...charge(d) }))} columns={[
+            { key: 'd', label: 'Paid on', render: (r) => fmt(r.d) },
+            { key: 'text', label: 'Late for', render: (r) => (r.v ? r.text : <Typography variant="body2" color="success.main">On time</Typography>) },
+            { key: 'v', label: 'Interest on next bill', align: 'right', render: (r) => (r.v ? money(r.v) : '—') },
+          ]} />
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+            A bill still unpaid when the next bill is made is charged for the months up to that bill; the following months go on the bill after.
+          </Typography>
+        </Panel>
+      </Box>
     </>
   );
 }

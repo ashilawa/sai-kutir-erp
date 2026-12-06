@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, dateStr, money, Row } from '../../api';
 import { PageHeader } from '../../components/common';
 import DataTable from '../../components/DataTable';
+import { BalanceSheet, IncomeExpenditure } from './FinancialStatements';
 
 function fyStart() {
   const t = new Date();
@@ -29,8 +30,8 @@ export default function Reports() {
 
   return (
     <>
-      <PageHeader title="Reports" />
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}><Tab label="Defaulters" /><Tab label="Trial balance" /></Tabs>
+      <Box className="no-print"><PageHeader title="Reports" /></Box>
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }} className="no-print" variant="scrollable"><Tab label="Defaulters" /><Tab label="Trial balance" /><Tab label="Balance sheet" /><Tab label="Income & expenditure" /></Tabs>
       {tab === 0 && (
         <DataTable rows={defaulters.data} dense empty="No outstanding dues. 🎉" onRowClick={(r) => nav(`/admin/properties/${r.property_id}`)}
           columns={[
@@ -64,6 +65,8 @@ export default function Reports() {
           )}
         </>
       )}
+      {tab === 2 && <BalanceSheet />}
+      {tab === 3 && <IncomeExpenditure />}
     </>
   );
 }

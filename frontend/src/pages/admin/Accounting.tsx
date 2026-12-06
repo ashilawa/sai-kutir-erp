@@ -1,5 +1,5 @@
 import {
-  Alert, alpha, Autocomplete, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, Tab, Tabs, TextField, Tooltip, Typography,
+  Alert, alpha, Autocomplete, Box, Button, Chip, IconButton, MenuItem, Paper, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
@@ -18,6 +18,7 @@ import { api, dateStr, errMsg, money, Row, today } from '../../api';
 import { hasRole, useAuth } from '../../auth';
 import { FormDialog, PageHeader, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
+import { HeadwiseDialog, OpeningImport, TallyImport } from './Migration';
 import { DetailDrawer, DrawerSection, FilterChips, KV, MiniStat, SearchField, StatGrid, downloadCsv } from '../../components/ui';
 
 const FINANCE = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'SECRETARY', 'TREASURER', 'ACCOUNTANT'];
@@ -30,7 +31,7 @@ const VTYPES: Record<string, { label: string; color: string; icon: JSX.Element; 
 };
 const TYPE_LABEL: Record<string, string> = { ASSET: 'Asset', LIABILITY: 'Liability / fund', EQUITY: 'Capital & reserves', INCOME: 'Income', EXPENSE: 'Expense' };
 const TYPE_COLOR: Record<string, string> = { ASSET: '#1565c0', LIABILITY: '#ef6c00', EQUITY: '#6a1b9a', INCOME: '#2e7d32', EXPENSE: '#c62828' };
-const SECTIONS = ['vouchers', 'cash-book', 'accounts', 'opening'];
+const SECTIONS = ['vouchers', 'cash-book', 'accounts', 'opening', 'tally'];
 const isCashBank = (a: Row) => /^(1000|1100)/.test(String(a.code));
 const accLabel = (a: Row) => `${a.code} · ${a.name}`;
 
@@ -38,18 +39,16 @@ const useAccounts = (units = false) => useQuery({ queryKey: ['acct-accounts', un
 
 export default function Accounting() {
   const { section } = useParams();
-  const nav = useNavigate();
   const tab = Math.max(0, SECTIONS.indexOf(section ?? 'vouchers'));
+  const TITLES = ['Vouchers', 'Cash & bank book', 'Account heads', 'Opening balances', 'Import from Tally'];
   return (
     <>
-      <PageHeader title="Accounting" subtitle="Journal, payment, receipt and contra vouchers · cash & bank book · account heads · opening balances" />
-      <Tabs value={tab} onChange={(_, v) => nav(`/admin/accounting/${SECTIONS[v]}`)} variant="scrollable" sx={{ mb: 2.5, borderBottom: 1, borderColor: 'divider' }}>
-        <Tab label="Vouchers" /><Tab label="Cash & bank book" /><Tab label="Account heads" /><Tab label="Opening balances" />
-      </Tabs>
+      <PageHeader title={`Accounting · ${TITLES[tab]}`} subtitle="Journal, payment, receipt and contra vouchers · cash & bank book · account heads · opening balances" />
       {tab === 0 && <Vouchers />}
       {tab === 1 && <CashBook />}
       {tab === 2 && <AccountHeads />}
       {tab === 3 && <OpeningBalances />}
+      {tab === 4 && <TallyImport />}
     </>
   );
 }
@@ -124,7 +123,7 @@ function Vouchers() {
         ))}
       </Box>
       <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ mb: 1.5 }}>
+        <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ lg: 'center' }} sx={{ mb: 1.5 }}>
           <FilterChips value={filter} onChange={setFilter} options={[
             { value: 'ALL', label: 'All', count: (list.data ?? []).length },
             ...Object.entries(VTYPES).map(([k, t]) => ({ value: k, label: t.label, count: count(k) })),
@@ -287,7 +286,7 @@ function AccountHeads() {
   return (
     <>
       <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ mb: 1.5 }}>
+        <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ lg: 'center' }} sx={{ mb: 1.5 }}>
           <FilterChips value={type} onChange={setType} options={[{ value: 'ALL', label: 'All', count: (q.data ?? []).length },
             ...Object.entries(TYPE_LABEL).map(([k, l]) => ({ value: k, label: l, count: (q.data ?? []).filter((a) => a.account_type === k).length }))]} />
           <Stack direction="row" spacing={1}>
@@ -334,6 +333,8 @@ function OpeningBalances() {
   const [vals, setVals] = useState<Record<number, string>>({});
   const [date, setDate] = useState(today());
   const [search, setSearch] = useState('');
+  const [headwise, setHeadwise] = useState<Row | null>(null);
+  const [importing, setImporting] = useState(false);
   useEffect(() => { setVals(Object.fromEntries((q.data ?? []).map((r) => [r.property_id, Number(r.opening_amount) ? String(Number(r.opening_amount)) : '']))); }, [q.data]);
   const changed = (q.data ?? []).filter((r) => Number(vals[r.property_id] || 0) !== Number(r.opening_amount));
   const save = useMutation({
@@ -346,7 +347,11 @@ function OpeningBalances() {
   const withOb = (q.data ?? []).filter((r) => Number(r.opening_amount) !== 0).length;
   return (
     <>
-      <Alert severity="info" sx={{ mb: 2 }}>
+      {headwise && <HeadwiseDialog unit={headwise} onClose={() => setHeadwise(null)} />}
+      {importing && <OpeningImport onClose={() => setImporting(false)} />}
+      <Alert severity="info" sx={{ mb: 2 }} action={canWrite && <Button variant="contained" size="small" onClick={() => setImporting(true)}>Import head-wise (CSV)</Button>}>
+        <b>Moving from another system?</b> Use <b>Head-wise</b> on a unit, or import the template for all units, to bring dues in by charge head:
+        maintenance, funds, late payment interest and GST, each on its own line. Or type a single amount below.
         Enter each unit's dues brought forward when the society starts using the app (positive = arrears, negative = advance paid).
         Arrears become an opening bill (<b>OB/…</b>) that later receipts settle first; advances are adjusted against the next bills.
         Changing an amount replaces the earlier opening entry. The other side is posted to <b>3900 Opening Balance Adjustment</b>.
@@ -376,6 +381,7 @@ function OpeningBalances() {
                 sx={{ width: 150, '& input': { fontWeight: 700 } }} />) },
             { key: 'current_balance', label: 'Ledger balance now', align: 'right', hide: 'sm', render: (r) => (
               <Tooltip title="Everything on the unit's ledger today (opening + bills − receipts)"><span>{money(r.current_balance)}</span></Tooltip>) },
+            { key: 'hw', label: '', align: 'right', render: (r) => (canWrite ? <Button size="small" variant="outlined" onClick={() => setHeadwise(r)}>Head-wise</Button> : null) },
           ]} />
       </Paper>
     </>

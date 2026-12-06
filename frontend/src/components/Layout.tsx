@@ -1,14 +1,12 @@
 import {
-  AppBar, Avatar, Box, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader, Menu,
+  AppBar, Avatar, Box, Collapse, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader, Menu,
   MenuItem, Stack, Toolbar, Typography, useMediaQuery, useTheme, alpha,
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import SpaceDashboardRoundedIcon from '@mui/icons-material/SpaceDashboardRounded';
 import ApartmentRoundedIcon from '@mui/icons-material/ApartmentRounded';
 import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
-import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded';
-import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import ShoppingCartRoundedIcon from '@mui/icons-material/ShoppingCartRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
@@ -21,7 +19,7 @@ import DirectionsCarRoundedIcon from '@mui/icons-material/DirectionsCarRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import AdminPanelSettingsRoundedIcon from '@mui/icons-material/AdminPanelSettingsRounded';
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { APPROVER_ROLES, COMMITTEE_ROLES, ROLE_LABEL, VIEW_ROLES, hasRole, useAuth } from '../auth';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
@@ -32,10 +30,18 @@ import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import HowToRegRoundedIcon from '@mui/icons-material/HowToRegRounded';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import { GROUPS as BILLING_GROUPS, useBillingSummary } from '../pages/admin/billing/BillingHub';
+import ReceiptRoundedIcon from '@mui/icons-material/ReceiptRounded';
+import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
+import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
+import FlagRoundedIcon from '@mui/icons-material/FlagRounded';
+import CloudUploadRoundedIcon from '@mui/icons-material/CloudUploadRounded';
 
 const WIDTH = 256;
 
-interface NavItem { label: string; to: string; icon: ReactNode; roles?: string[]; badge?: number }
+interface SubItem { label: string; to: string; icon?: ReactNode; group?: string; color?: string; badge?: number | string; alert?: boolean }
+interface NavItem { label: string; to: string; icon: ReactNode; roles?: string[]; badge?: number; children?: SubItem[] }
 interface NavGroup { title?: string; items: NavItem[] }
 
 const ADMIN_NAV: NavGroup[] = [
@@ -50,10 +56,17 @@ const ADMIN_NAV: NavGroup[] = [
     { label: 'Help desk', to: '/admin/tickets', icon: <SupportAgentRoundedIcon />, roles: VIEW_ROLES },
   ] },
   { title: 'Finance', items: [
-    { label: 'Billing', to: '/admin/billing', icon: <TuneRoundedIcon /> },
-    { label: 'Bill register', to: '/admin/billing/register', icon: <ReceiptLongRoundedIcon /> },
-    { label: 'Receipts', to: '/admin/billing/receipts', icon: <PaymentsRoundedIcon /> },
-    { label: 'Accounting', to: '/admin/accounting', icon: <AccountBalanceRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT', 'AUDITOR'] },
+    { label: 'Billing', to: '/admin/billing', icon: <TuneRoundedIcon />, children: [
+      { label: 'Overview', to: '/admin/billing', icon: <SpaceDashboardRoundedIcon /> },
+      ...BILLING_GROUPS.flatMap((g) => g.items.map((it) => ({ label: it.label, to: `/admin/billing/${it.key}`, icon: it.icon, group: g.title, color: g.color, alert: it.alert }))),
+    ] },
+    { label: 'Accounting', to: '/admin/accounting', icon: <AccountBalanceRoundedIcon />, roles: [...VIEW_ROLES, 'ACCOUNTANT', 'AUDITOR'], children: [
+      { label: 'Vouchers', to: '/admin/accounting/vouchers', icon: <ReceiptRoundedIcon /> },
+      { label: 'Cash & bank book', to: '/admin/accounting/cash-book', icon: <MenuBookRoundedIcon /> },
+      { label: 'Account heads', to: '/admin/accounting/accounts', icon: <AccountTreeRoundedIcon /> },
+      { label: 'Opening balances', to: '/admin/accounting/opening', icon: <FlagRoundedIcon /> },
+      { label: 'Import from Tally', to: '/admin/accounting/tally', icon: <CloudUploadRoundedIcon /> },
+    ] },
     { label: 'Expenses', to: '/admin/expenses', icon: <ShoppingCartRoundedIcon /> },
     { label: 'Reports', to: '/admin/reports', icon: <InsightsRoundedIcon /> },
   ] },
@@ -84,6 +97,19 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
   const desktop = useMediaQuery(theme.breakpoints.up('md'));
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const billing = useBillingSummary(portal === 'admin');
+  // keep the selected sub-menu entry visible in the sidebar
+  useEffect(() => {
+    const t = setTimeout(() => document.querySelector('[data-nav-active="true"]')?.scrollIntoView({ block: 'nearest' }), 250);
+    return () => clearTimeout(t);
+  }, [loc.pathname]);
+  // badge counts for billing sub-items, keyed by section key
+  const billBadge = (to: string) => {
+    const key = to.split('/')[3];
+    const sec = BILLING_GROUPS.flatMap((g) => g.items).find((x) => x.key === key);
+    return billing.data && sec?.badge ? sec.badge(billing.data) : undefined;
+  };
 
   const canApprove = portal === 'admin' && hasRole(session, APPROVER_ROLES);
   const pending = useQuery({ queryKey: ['access-pending'], enabled: canApprove, refetchInterval: 60000,
@@ -98,7 +124,7 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
   if (portal === 'member' && session?.role && session.role !== 'MEMBER') groups = [...groups, { title: 'Committee', items: [{ label: 'Society admin', to: '/admin', icon: <SpaceDashboardRoundedIcon /> }] }];
   const title = portal === 'platform' ? 'Platform console' : session?.societyName ?? '';
   const subtitle = portal === 'platform' ? 'Platform' : session?.societyType ?? 'Society';
-  const allTos = [...ADMIN_NAV, ...MEMBER_NAV, ...PLATFORM_NAV].flatMap((g) => g.items.map((i) => i.to));
+  const allTos = [...ADMIN_NAV, ...MEMBER_NAV, ...PLATFORM_NAV].flatMap((g) => g.items.flatMap((i) => [i.to, ...(i.children ?? []).map((c) => c.to)]));
   const best = allTos.filter((t) => (ROOTS.includes(t) ? loc.pathname === t : loc.pathname === t || loc.pathname.startsWith(`${t}/`))).sort((a, b) => b.length - a.length)[0];
   const isActive = (to: string) => to === best;
   const p = theme.palette.primary;
@@ -110,16 +136,29 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
     }}>
       <Box sx={{ px: 2.5, py: 2.25 }}><GrihaSetuLogo size={38} light tagline /></Box>
       <Divider sx={{ borderColor: alpha('#fff', 0.08) }} />
-      <Box sx={{ flex: 1, overflowY: 'auto', py: 1 }}>
+      <Box sx={{
+        flex: 1, overflowY: 'auto', py: 1, scrollbarColor: `${alpha('#fff', 0.22)} transparent`,
+        '&::-webkit-scrollbar-thumb': { background: alpha('#fff', 0.2), backgroundClip: 'padding-box' },
+        '&::-webkit-scrollbar-thumb:hover': { background: alpha('#fff', 0.35), backgroundClip: 'padding-box' },
+      }}>
         {groups.map((g, gi) => (
           <List key={gi} dense subheader={g.title ? (
             <ListSubheader disableSticky sx={{ bgcolor: 'transparent', color: alpha('#fff', 0.45), fontSize: 11, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', lineHeight: '32px', mt: 1 }}>
               {g.title}
             </ListSubheader>) : undefined}>
             {g.items.map((it) => {
-              const active = isActive(it.to);
+              const kids = it.children;
+              const inside = !!kids && (loc.pathname === it.to || loc.pathname.startsWith(`${it.to}/`));
+              const isOpen = kids ? (expanded[it.to] ?? inside) : false;
+              const active = kids ? inside && !isOpen : isActive(it.to);
+              // a parent with sub-items: its own path counts as its first sub-item (Billing overview / Accounting vouchers)
+              const kidActive = (c: SubItem, i: number) => isActive(c.to) || (i === 0 && best === it.to);
               return (
-                <ListItemButton key={it.to} onClick={() => { nav(it.to); setOpen(false); }}
+                <Box key={it.to}>
+                <ListItemButton onClick={() => {
+                  if (kids) { setExpanded((e) => ({ ...e, [it.to]: !isOpen })); if (!inside) nav(it.to); if (!inside) setOpen(false); }
+                  else { nav(it.to); setOpen(false); }
+                }}
                   sx={{
                     mx: 1.25, my: 0.25, borderRadius: 2, py: 0.9, color: active ? '#fff' : alpha('#fff', 0.72),
                     bgcolor: active ? alpha('#fff', 0.14) : 'transparent',
@@ -128,7 +167,32 @@ export default function Layout({ portal }: { portal: 'admin' | 'member' | 'platf
                   <ListItemIcon sx={{ minWidth: 36, color: 'inherit', '& svg': { fontSize: 20 } }}>{it.icon}</ListItemIcon>
                   <ListItemText primary={it.label} primaryTypographyProps={{ fontSize: 14, fontWeight: active ? 650 : 500 }} />
                   {!!it.badge && <Box sx={{ minWidth: 22, height: 22, px: 0.75, borderRadius: 11, bgcolor: '#ff7043', color: '#fff', fontSize: 12, fontWeight: 700, display: 'grid', placeItems: 'center' }}>{it.badge}</Box>}
+                  {kids && <ExpandMoreRoundedIcon sx={{ fontSize: 20, opacity: 0.7, transition: 'transform .2s', transform: isOpen ? 'rotate(180deg)' : 'none' }} />}
                 </ListItemButton>
+                {kids && <Collapse in={isOpen} unmountOnExit>
+                  <Box sx={{ ml: 3.25, mr: 1.25, pl: 1, borderLeft: `1px solid ${alpha('#fff', 0.12)}`, mb: 0.75 }}>
+                    {kids.map((c, i) => {
+                      const on = kidActive(c, i);
+                      const b = it.to === '/admin/billing' ? billBadge(c.to) : c.badge;
+                      const head = c.group && c.group !== kids[i - 1]?.group;
+                      return (
+                        <Box key={c.to}>
+                          {head && <Typography sx={{ px: 1, pt: 1, pb: 0.25, fontSize: 10, fontWeight: 800, letterSpacing: '.09em', textTransform: 'uppercase', color: alpha('#fff', 0.42) }}>{c.group}</Typography>}
+                          <ListItemButton data-nav-active={on ? 'true' : undefined} onClick={() => { nav(c.to); setOpen(false); }} sx={{
+                            borderRadius: 1.5, py: 0.35, px: 1, minHeight: 0, color: on ? '#fff' : alpha('#fff', 0.66),
+                            bgcolor: on ? alpha('#fff', 0.14) : 'transparent', '&:hover': { bgcolor: alpha('#fff', on ? 0.18 : 0.07) },
+                          }}>
+                            {c.icon && <ListItemIcon sx={{ minWidth: 26, color: 'inherit', opacity: on ? 1 : 0.8, '& svg': { fontSize: 16 } }}>{c.icon}</ListItemIcon>}
+                            <ListItemText primary={c.label} primaryTypographyProps={{ fontSize: 12.75, fontWeight: on ? 650 : 450, noWrap: true }} />
+                            {!!Number(b) && <Box sx={{ ml: 0.5, minWidth: 20, height: 18, px: 0.6, borderRadius: 9, fontSize: 10.5, fontWeight: 700, display: 'grid', placeItems: 'center',
+                              bgcolor: c.alert ? '#ff7043' : alpha('#fff', 0.14), color: '#fff' }}>{b}</Box>}
+                          </ListItemButton>
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                </Collapse>}
+                </Box>
               );
             })}
           </List>

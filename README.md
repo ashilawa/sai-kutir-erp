@@ -14,7 +14,7 @@
 - **Parking from vehicles** — each unit's registered cars and two-wheelers become separate bill lines,
   with different rates for the 1st, 2nd and 3rd vehicle, plus GST.
 - **Bill preview** and a printable tax-invoice format with basis per line, CGST/SGST, previous dues or advance,
-  amount in words, last receipt, notes, UPI ID and signatures.
+  amount in words, last receipt, notes, UPI ID and bank details.
 - **Help desk** — residents raise complaints from their phone; the committee assigns, replies (or adds internal notes) and resolves.
 - **Notice board** — publish to everyone, one wing or one unit type, pin notices, and optionally email them.
 - **Access roles** — the first login created when a society is onboarded is its **Super admin**. Roles:
@@ -30,7 +30,7 @@
   logins lose access), adds the new owners, and keeps old bills in the previous owner's name. **Move out** ends a
   single person's link. Units whose owner is not a member (e.g. unsold flats) can be billed to a builder / other name.
 - **Billing hub** (`/admin/billing`) — every billing task in one place, grouped as
-  *Setup* (billing schemes, charge heads & rates, sinking & repair fund, billing notes with invoice logo & bank details, invoice numbering, bill preview),
+  *Setup* (billing schemes, charge heads & rates, billing notes with invoice logo & bank details, invoice numbering, bill preview),
   *Generate* (bill scheduler, generate bills, proforma bills, post bills, ad hoc bills for one or many units),
   *Collect* (receipts entry, import receipts from CSV, send bill emails, payment reminders, bill adjustments, approve vouchers),
   *Review* (bill register, current outstanding with ageing, already paid, cancelled bills, deferment list, parking data) and
@@ -38,8 +38,8 @@
 - **Billing schemes** — separate setups per group of unit types (e.g. Residential = flats, Commercial = shops/offices),
   each with its own charge heads, frequency, cycles and bill notes. Heads without a scheme bill every unit.
 - **Sinking / repair fund on construction cost** — calc type "% p.a. of construction cost" with a legal minimum
-  (0.25% sinking fund, 0.75% repairs & maintenance under the model bye-laws). Cost = area × construction cost per sq ft
-  (society default, per unit type, or a unit's own cost); billed pro-rata per cycle. Metered heads bill readings × rate.
+  (0.25% sinking fund, 0.75% repairs & maintenance under the model bye-laws). Cost = area × construction cost per sq ft,
+  set inside the charge head (society rate, optionally per unit type); billed pro-rata per cycle. Metered heads bill readings × rate.
 - **Scheduler & proforma** — plan a year of cycles and let them generate on their bill date (daily 06:15), as final or
   proforma bills; proforma drafts are reviewed and then posted. Cancelling a bill reverses its journal and re-applies receipts.
 - **Resident onboarding** — Members/ownership → *Onboard residents (CSV)* reads the `Resident_Data_Upload.csv` format
@@ -62,6 +62,31 @@
   account head, reference and party, and reversal for corrections; cash book and bank books with running balance;
   account heads (add ledgers under asset, liability, income, expense, capital); and members' **opening balances**
   (arrears become an OB/… bill, advances a credit, offset to 3900 Opening Balance Adjustment).
+- **Tenancy & per-unit charges** — Units → unit → *Edit unit* records whether the unit is rented, the tenant and the
+  let-out from / until dates. Tenant-only heads (e.g. non-occupancy) are billed pro-rata from the month the unit was let out
+  ("× 2/3 months let out (from 15-Feb-2027)"). The unit's *Charges & tenancy* tab switches individual heads off for that unit only.
+- **Late payment interest** (Billing → Setup → Late payment interest) — choose how interest is worked out: per calendar month
+  late (paid after the due date in the same month = 1 month, next month = 2 …), per 30 days late, daily, on the overdue balance
+  at each bill, a flat late fee, or none; plus rate, grace days, a minimum amount and optional interest on interest. A worked
+  example shows the result. Interest is added to the next bill with the months charged per bill in the line's basis.
+- **One-page bills** — bills print on a single A4 page in a compact layout; longer bills are scaled to fit.
+- **Parking import** (Billing → Review → Parking data → *Import parking*) — CSV with unit, type, vehicle number, model, slot,
+  billable; preview first; existing numbers are updated or moved; optionally remove vehicles of those units not in the file.
+  The page's *Export* produces a file in the same format.
+- **Roles & responsibilities** — Settings → Users & access shows a table of what each role can view or change.
+- **Billing cycles** — when every bill of a cycle is cancelled the cycle goes back to Draft, so it can be regenerated
+  (final or proforma) or deleted.
+- **Migration — head-wise opening balances** (Accounting → Opening balances) — per unit (*Head-wise*) or for all units from a CSV
+  template (one column per charge head, plus interest on arrears, CGST, SGST, other arrears and advance). Interest lines never attract
+  further interest. GST lines are carried as amounts, not reported as GST again. A due date sets when interest starts. When members' ledger balances
+  are already imported from Tally, the breakdown can be recorded without an accounting entry.
+- **Tally import** (Accounting → Import from Tally) — Tally XML (masters: ledgers with groups and opening balances; day book: vouchers) or a CSV
+  ledger list. Ledgers are matched by name, similar name or group, and member ledgers ("K-0502 …") to units; the rest are created under their Tally group.
+  Each mapping can be changed in the preview. Vouchers are de-duplicated by Tally GUID; earlier financial years are created as needed.
+- **Balance sheet and income & expenditure** (Reports) — built from the ledger by Tally group, with the previous year alongside. Two layouts:
+  the traditional two-column one and a vertical one with numbered schedules (ledger-wise, fixed-asset movement, member-wise dues and advances).
+  Print / PDF and Excel export. Any balance left in 3900 Opening Balance Adjustment is flagged.
+- **Navigation** — the Billing and Accounting sub-menus open inside the main sidebar, so the page itself uses the full width.
 
 | Part | Tech |
 |---|---|

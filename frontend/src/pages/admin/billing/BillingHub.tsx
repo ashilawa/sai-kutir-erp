@@ -1,4 +1,4 @@
-import { alpha, Badge, Box, Chip, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader, MenuItem, Paper, Stack, TextField, Typography, useMediaQuery, useTheme } from '@mui/material';
+import { alpha, Badge, Box, Paper, Stack, Typography, useTheme } from '@mui/material';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import AddCardRoundedIcon from '@mui/icons-material/AddCardRounded';
@@ -21,15 +21,14 @@ import StorefrontRoundedIcon from '@mui/icons-material/StorefrontRounded';
 import BlockRoundedIcon from '@mui/icons-material/BlockRounded';
 import CategoryRoundedIcon from '@mui/icons-material/CategoryRounded';
 import ListAltRoundedIcon from '@mui/icons-material/ListAltRounded';
-import SavingsRoundedIcon from '@mui/icons-material/SavingsRounded';
 import PreviewRoundedIcon from '@mui/icons-material/PreviewRounded';
-import SpaceDashboardRoundedIcon from '@mui/icons-material/SpaceDashboardRounded';
 import { useQuery } from '@tanstack/react-query';
 import { ReactNode } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, money, Row } from '../../../api';
 import { Heads, Preview } from '../Billing';
-import { FundRules, Notes, Numbering, Schemes } from './SetupSections';
+import { Interest, Notes, Numbering, Schemes } from './SetupSections';
+import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import PinRoundedIcon from '@mui/icons-material/PinRounded';
 import { AdhocBills, GenerateBills, PostBills, ProformaBills, Scheduler } from './GenerateSections';
 import { Adjustments, ImportReceipts, Reminders, ReceiptsEntry, SendEmails, Vouchers } from './CollectSections';
@@ -45,8 +44,8 @@ export const GROUPS: Group[] = [
   { title: 'Setup', color: C.setup, items: [
     { key: 'schemes', label: 'Billing schemes', icon: <CategoryRoundedIcon />, color: C.setup, desc: 'Separate setups for residential, commercial …', badge: (s) => s.schemes, el: () => <Schemes /> },
     { key: 'heads', label: 'Charge heads & rates', icon: <ListAltRoundedIcon />, color: C.setup, desc: 'What is billed and how it is calculated', el: () => <Heads /> },
-    { key: 'fund-rules', label: 'Sinking & repair fund', icon: <SavingsRoundedIcon />, color: C.setup, desc: '0.25% / 0.75% p.a. of construction cost', el: () => <FundRules /> },
     { key: 'notes', label: 'Billing notes', icon: <StickyNote2RoundedIcon />, color: C.setup, desc: 'Notes printed on every bill', el: () => <Notes /> },
+    { key: 'interest', label: 'Late payment interest', icon: <PercentRoundedIcon />, color: C.setup, desc: 'How interest on late payment is charged', el: () => <Interest /> },
     { key: 'numbering', label: 'Invoice numbering', icon: <PinRoundedIcon />, color: C.setup, desc: 'Prefix and starting bill / receipt number', el: () => <Numbering /> },
     { key: 'preview', label: 'Preview a bill', icon: <PreviewRoundedIcon />, color: C.setup, desc: 'Check charges for one unit', el: () => <Preview /> },
   ] },
@@ -80,50 +79,19 @@ export const GROUPS: Group[] = [
 ];
 const ALL = GROUPS.flatMap((g) => g.items);
 
-export function useBillingSummary() {
-  return useQuery({ queryKey: ['billing-summary'], queryFn: () => api.get<Row>('/admin/billing/summary').then((r) => r.data) });
+export function useBillingSummary(enabled = true) {
+  return useQuery({ queryKey: ['billing-summary'], enabled, queryFn: () => api.get<Row>('/admin/billing/summary').then((r) => r.data) });
 }
 
 export default function BillingHub() {
   const { section = 'overview' } = useParams();
   const nav = useNavigate();
   const theme = useTheme();
-  const wide = useMediaQuery(theme.breakpoints.up('lg'));
   const summary = useBillingSummary();
   const s = summary.data ?? {};
   const current = ALL.find((x) => x.key === section);
   if (section !== 'overview' && !current) return <Navigate to="/admin/billing" replace />;
   const go = (k: string) => nav(k === 'overview' ? '/admin/billing' : `/admin/billing/${k}`);
-
-  const navList = (
-    <Paper variant="outlined" sx={{ position: 'sticky', top: 80, maxHeight: 'calc(100vh - 100px)', overflowY: 'auto', borderRadius: 3, py: 1 }}>
-      <List dense disablePadding>
-        <ListItemButton selected={section === 'overview'} onClick={() => go('overview')} sx={{ mx: 1, borderRadius: 2 }}>
-          <ListItemIcon sx={{ minWidth: 34 }}><SpaceDashboardRoundedIcon fontSize="small" /></ListItemIcon>
-          <ListItemText primary="Overview" primaryTypographyProps={{ fontWeight: 700, fontSize: 13.5 }} />
-        </ListItemButton>
-        {GROUPS.map((g) => (
-          <Box key={g.title}>
-            <ListSubheader disableSticky sx={{ lineHeight: '30px', mt: 1, fontSize: 11, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: g.color, bgcolor: 'transparent' }}>{g.title}</ListSubheader>
-            {g.items.map((it) => {
-              const b = it.badge?.(s);
-              const on = it.key === section;
-              return (
-                <ListItemButton key={it.key} onClick={() => go(it.key)} sx={{
-                  mx: 1, borderRadius: 2, py: 0.5,
-                  ...(on ? { bgcolor: alpha(it.color, 0.12), '&:hover': { bgcolor: alpha(it.color, 0.16) }, '& .MuiListItemIcon-root, & .MuiListItemText-primary': { color: it.color } } : {}),
-                }}>
-                  <ListItemIcon sx={{ minWidth: 34, color: alpha(it.color, 0.85), '& svg': { fontSize: 19 } }}>{it.icon}</ListItemIcon>
-                  <ListItemText primary={it.label} primaryTypographyProps={{ fontSize: 13.5, fontWeight: on ? 700 : 500 }} />
-                  {!!Number(b) && <Chip size="small" label={b} sx={{ height: 20, fontSize: 11, fontWeight: 700, bgcolor: alpha(it.color, 0.12), color: it.color }} />}
-                </ListItemButton>
-              );
-            })}
-          </Box>
-        ))}
-      </List>
-    </Paper>
-  );
 
   return (
     <Box>
@@ -150,15 +118,7 @@ export default function BillingHub() {
         </Stack>
       </Box>
 
-      <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: wide ? '220px minmax(0, 1fr)' : '1fr' }}>
-        {wide ? navList : (
-          <TextField select size="small" label="Billing option" value={section} onChange={(e) => go(e.target.value)} sx={{ bgcolor: '#fff' }}>
-            <MenuItem value="overview">Overview</MenuItem>
-            {GROUPS.flatMap((g) => [<ListSubheader key={g.title}>{g.title}</ListSubheader>, ...g.items.map((it) => <MenuItem key={it.key} value={it.key}>{it.label}</MenuItem>)])}
-          </TextField>
-        )}
-        <Box sx={{ minWidth: 0 }}>{current ? current.el() : <Overview s={s} go={go} />}</Box>
-      </Box>
+      <Box sx={{ minWidth: 0 }}>{current ? current.el() : <Overview s={s} go={go} />}</Box>
     </Box>
   );
 }

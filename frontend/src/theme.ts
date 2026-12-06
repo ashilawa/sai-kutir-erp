@@ -41,6 +41,12 @@ export function createAppTheme(brand?: string) {
       MuiCssBaseline: {
         styleOverrides: {
           body: { WebkitFontSmoothing: 'antialiased' },
+          // thin scrollbars tinted with the brand colour (Firefox + Chrome/Safari)
+          '*': { scrollbarWidth: 'thin', scrollbarColor: `${alpha(primary, 0.35)} transparent` },
+          '*::-webkit-scrollbar': { width: 8, height: 8 },
+          '*::-webkit-scrollbar-track': { background: 'transparent' },
+          '*::-webkit-scrollbar-thumb': { background: alpha(primary, 0.32), borderRadius: 8, border: '2px solid transparent', backgroundClip: 'padding-box' },
+          '*::-webkit-scrollbar-thumb:hover': { background: alpha(primary, 0.55), backgroundClip: 'padding-box' },
           '@media print': {
             body: { background: '#fff' },
             '.no-print': { display: 'none !important' },
@@ -54,7 +60,7 @@ export function createAppTheme(brand?: string) {
       MuiPaper: { styleOverrides: { outlined: { borderColor: '#e6e9f2' } } },
       MuiButton: {
         defaultProps: { disableElevation: true },
-        styleOverrides: { root: { borderRadius: 10, paddingInline: 16 }, containedPrimary: { boxShadow: `0 4px 14px ${alpha(primary, 0.28)}` } },
+        styleOverrides: { root: { borderRadius: 10, paddingInline: 16, whiteSpace: 'nowrap', flexShrink: 0 }, containedPrimary: { boxShadow: `0 4px 14px ${alpha(primary, 0.28)}` } },
       },
       MuiChip: { styleOverrides: { root: { fontWeight: 600, borderRadius: 8 } } },
       MuiTableCell: {

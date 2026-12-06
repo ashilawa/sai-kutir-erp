@@ -1,10 +1,12 @@
-import { Alert, Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api, errMsg, Row } from '../../api';
 import { MANAGER_ROLES, ROLE_HELP, ROLE_LABEL, hasRole, useAuth } from '../../auth';
 import { FormDialog, useToast } from '../../components/common';
 import DataTable from '../../components/DataTable';
+import RolesMatrix from '../../components/RolesMatrix';
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 
 const COMMITTEE = ['SUPER_ADMIN', 'ADMIN', 'CHAIRMAN', 'SECRETARY', 'TREASURER', 'COMMITTEE', 'ACCOUNTANT', 'AUDITOR'];
 const DESIGNATIONS = ['Chairman', 'Vice Chairman', 'Secretary', 'Joint Secretary', 'Treasurer', 'Committee Member', 'Manager', 'Accountant', 'Auditor'];
@@ -39,11 +41,13 @@ export default function UsersAccess() {
 
   return (
     <>
-      <Alert severity="info" sx={{ mb: 2 }}>
-        <b>Super admin</b> — everything incl. granting / removing Super admin. <b>Admin</b> — everything except Super admin.
-        <b> Chairman / Secretary</b> — run the society and approve residents. <b>Treasurer</b> — finance and settings.
-        <b> Accountant</b> — bills, receipts, expenses. <b>Auditor</b> — read-only. <b>Member</b> — own unit only.
-      </Alert>
+      <Accordion disableGutters variant="outlined" sx={{ mb: 2, borderRadius: 2, '&:before': { display: 'none' } }}>
+        <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
+          <Box><Typography fontWeight={700}>Roles &amp; responsibilities — who can do what</Typography>
+            <Typography variant="caption" color="text.secondary">Super admin · Admin · Chairman · Secretary · Treasurer · Accountant · Auditor · Committee member · Member</Typography></Box>
+        </AccordionSummary>
+        <AccordionDetails><RolesMatrix /></AccordionDetails>
+      </Accordion>
       <Stack direction="row" spacing={1} sx={{ mb: 2 }} alignItems="center">
         <Chip label="Committee & staff" color={show === 'COMMITTEE' ? 'primary' : 'default'} onClick={() => setShow('COMMITTEE')} />
         <Chip label="Resident logins" color={show === 'MEMBER' ? 'primary' : 'default'} onClick={() => setShow('MEMBER')} />
